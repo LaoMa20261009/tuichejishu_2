@@ -8,7 +8,7 @@ namespace TuichePacking
 {
     internal sealed class ImportDialog : Form
     {
-        private readonly DataGridView preview = ConsoleUi.Grid("订单编号 / 配货批次", "商品名称", "门店名称", "配货数量", "箱号");
+        private readonly DataGridView preview = ConsoleUi.Grid(new BoxPreviewGrid(), "订单编号 / 配货批次", "商品名称", "门店名称", "配货数量", "箱号");
         private readonly Label feedback = ConsoleUi.Label("等待选择配货单");
         private readonly Button confirm = ConsoleUi.Button("确定导入");
         private readonly Button drop = ConsoleUi.Button("点击选择或拖入配货单文件\n.xlsx / .xls / .csv　·　最大 20 MB");
@@ -88,7 +88,10 @@ namespace TuichePacking
                     Box = box, Item = item
                 })).Take(101).ToArray();
                 foreach (var row in rows.Take(100))
-                    preview.Rows.Add(row.Box.Order, row.Item.Product, row.Box.Store, row.Item.Target, row.Box.Label);
+                {
+                    var index = preview.Rows.Add(row.Box.Order, row.Item.Product, row.Box.Store, row.Item.Target, row.Box.Label);
+                    preview.Rows[index].Tag = row.Box;
+                }
                 Batch = batch;
                 feedback.ForeColor = ConsoleUi.Green;
                 feedback.Text = String.Format("✓ 已通过格式校验　{0}　{1} 箱 / {2} 只{3}",
@@ -101,6 +104,57 @@ namespace TuichePacking
                 feedback.ForeColor = ConsoleUi.Red;
                 feedback.Text = "无法导入：" + error.Message;
             }
+        }
+    }
+    internal sealed class BoxPreviewGrid : ConsoleGrid
+    {
+        private const int BoxColumn = 4;
+
+        protected override void OnCellPainting(DataGridViewCellPaintingEventArgs e)
+        {
+            base.OnCellPainting(e);
+            if (e.RowIndex < 0 || e.ColumnIndex != BoxColumn || Rows[e.RowIndex].Tag == null)
+                return;
+            bool end = e.RowIndex + 1 == Rows.Count || Rows[e.RowIndex + 1].Tag != Rows[e.RowIndex].Tag;
+            using (var fill = new SolidBrush(ConsoleUi.Tint))
+                e.Graphics.FillRectangle(fill, e.CellBounds);
+            using (var border = new Pen(GridColor))
+            {
+                e.Graphics.DrawLine(border, e.CellBounds.Left, e.CellBounds.Top, e.CellBounds.Left, e.CellBounds.Bottom);
+                if (end)
+                    e.Graphics.DrawLine(border, e.CellBounds.Left, e.CellBounds.Bottom - 1, e.CellBounds.Right, e.CellBounds.Bottom - 1);
+            }
+            e.Handled = true;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            int first = FirstDisplayedScrollingRowIndex;
+            if (first < 0)
+                return;
+            int limit = Math.Min(Rows.Count, first + DisplayedRowCount(true));
+            for (int i = first; i < limit;)
+            {
+                var box = Rows[i].Tag as PackingBox;
+                int next = i + 1;
+                while (next < limit && Rows[next].Tag == box)
+                    next++;
+                if (box != null)
+                {
+                    var region = Rectangle.Union(GetCellDisplayRectangle(BoxColumn, i, true),
+                        GetCellDisplayRectangle(BoxColumn, next - 1, true));
+                    TextRenderer.DrawText(e.Graphics, box.Label, ConsoleUi.BoldFont, region, ConsoleUi.Blue,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+                }
+                i = next;
+            }
+        }
+
+        protected override void OnScroll(ScrollEventArgs e)
+        {
+            base.OnScroll(e);
+            InvalidateColumn(BoxColumn);
         }
     }
 }

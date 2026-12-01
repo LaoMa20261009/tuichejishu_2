@@ -4,6 +4,9 @@ using System.Globalization;
 using System.IO;
 using System.IO.Ports;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Timer = System.Windows.Forms.Timer;
 using System.Windows.Forms;
 
 namespace TuichePacking
@@ -12,6 +15,8 @@ namespace TuichePacking
     {
         internal string Port = "";
         internal int Baud = 9600;
+        internal string Camera1 = "";
+        internal string Camera2 = "";
         internal int Frequency = 20;
         internal decimal Tolerance = 0.05m;
 
@@ -24,16 +29,21 @@ namespace TuichePacking
                 var lines = File.ReadAllLines(path);
                 int baud, frequency;
                 decimal tolerance;
-                if (lines.Length == 4 && Int32.TryParse(lines[1], out baud)
+                if (lines.Length >= 4 && Int32.TryParse(lines[1], out baud)
                     && Int32.TryParse(lines[2], out frequency)
                     && Decimal.TryParse(lines[3], NumberStyles.Number, CultureInfo.InvariantCulture, out tolerance)
-                    && new[] { 9600, 19200, 115200 }.Contains(baud)
+                    && DeviceDiscovery.BaudRates.Contains(baud)
                     && (frequency == 20 || frequency == 50) && tolerance >= 0.01m && tolerance <= 20m)
                 {
                     settings.Port = lines[0];
                     settings.Baud = baud;
                     settings.Frequency = frequency;
                     settings.Tolerance = tolerance;
+                    if (lines.Length >= 6)
+                    {
+                        settings.Camera1 = lines[4];
+                        settings.Camera2 = lines[5];
+                    }
                 }
             }
             return settings;
@@ -46,7 +56,7 @@ namespace TuichePacking
             File.WriteAllLines(Path.Combine(folder, "scale-settings.txt"), new[]
             {
                 Port, Baud.ToString(CultureInfo.InvariantCulture), Frequency.ToString(CultureInfo.InvariantCulture),
-                Tolerance.ToString(CultureInfo.InvariantCulture)
+                Tolerance.ToString(CultureInfo.InvariantCulture), Camera1, Camera2
             });
         }
 
@@ -70,38 +80,42 @@ namespace TuichePacking
         private readonly Timer timer = new Timer { Interval = 50 };
         private readonly Label feedback = ConsoleUi.Label("选择串口后可测试秤重数据。");
         private readonly Button test = ConsoleUi.Button("测试通讯");
+        private readonly Button findScale = ConsoleUi.Button("自动查找串口");
+        private readonly Button findCameras = ConsoleUi.Button("自动查找 USB 相机");
+        private readonly ComboBox cameraOne = List();
+        private readonly ComboBox cameraTwo = List();
+        private readonly Label cameraFeedback = ConsoleUi.Label("");
+        private CancellationTokenSource search;
+        private bool closing;
         private readonly Func<DeviceSettings, bool?> activeSample;
+        private readonly Func<string> livePort;
         private SerialPort testPort;
         private string testBuffer = "";
         private DateTime testUntil;
         internal DeviceSettings Settings { get; private set; }
 
-        internal DeviceDialog(DeviceSettings settings, Func<DeviceSettings, bool?> activeSample, Action zero, bool canZero)
+        internal DeviceDialog(DeviceSettings settings, Func<DeviceSettings, bool?> activeSample, Func<string> livePort, Action zero, bool canZero)
         {
             this.activeSample = activeSample;
+            this.livePort = livePort;
             Text = "硬件参数通讯配置";
-            ClientSize = new Size(405, 621);
+            ClientSize = new Size(425, 618);
             StartPosition = FormStartPosition.Manual;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = MinimizeBox = false;
             ShowInTaskbar = false;
             BackColor = ConsoleUi.Canvas;
 
-            ports.Items.Add("不连接");
-            var names = SerialPort.GetPortNames().OrderBy(name => name).ToList();
-            if (settings.Port.Length > 0 && !names.Contains(settings.Port))
-                names.Add(settings.Port);
-            ports.Items.AddRange(names.Cast<object>().ToArray());
-            ports.SelectedIndex = settings.Port.Length == 0 ? 0 : ports.Items.IndexOf(settings.Port);
-            baud.Items.AddRange(new object[] { 9600, 19200, 115200 });
+            UpdatePorts(settings.Port);
+            baud.Items.AddRange(DeviceDiscovery.BaudRates.Cast<object>().ToArray());
             baud.SelectedItem = settings.Baud;
             frequency.Items.AddRange(new object[] { "20 Hz", "50 Hz" });
             frequency.SelectedIndex = settings.Frequency == 20 ? 0 : 1;
             tolerance.Value = settings.Tolerance;
 
-            var layout = ConsoleUi.Table(1, 5);
+            var layout = ConsoleUi.Table(1, 6);
             layout.Padding = new Padding(12);
-            foreach (int height in new[] { 37, 222, 145, 145, 45 })
+            foreach (int height in new[] { 37, 222, 105, 105, 65, 45 })
                 layout.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
             layout.Controls.Add(ConsoleUi.Label("⚙　硬件参数通讯配置", ConsoleUi.Blue, true), 0, 0);
             var scale = ConsoleUi.Table(2, 7);
@@ -124,30 +138,46 @@ namespace TuichePacking
             scale.Controls.Add(ConsoleUi.Label("漂移容差 (g)"), 1, 3);
             scale.Controls.Add(frequency, 0, 4);
             scale.Controls.Add(tolerance, 1, 4);
-            test.Dock = DockStyle.Fill;
-            scale.Controls.Add(test, 0, 5);
-            scale.SetColumnSpan(test, 2);
+            test.Dock = findScale.Dock = DockStyle.Fill;
+            scale.Controls.Add(findScale, 0, 5);
+            scale.Controls.Add(test, 1, 5);
             scale.Controls.Add(feedback, 0, 6);
             scale.SetColumnSpan(feedback, 2);
             layout.Controls.Add(Card(scale), 0, 1);
-            layout.Controls.Add(Camera("工业相机 1（顶部主摄）"), 0, 2);
-            layout.Controls.Add(Camera("工业相机 2（侧角辅摄）"), 0, 3);
+            layout.Controls.Add(Camera("工业相机 1（顶部主摄）", cameraOne), 0, 2);
+            layout.Controls.Add(Camera("工业相机 2（侧角辅摄）", cameraTwo), 0, 3);
+            var cameraActions = ConsoleUi.Table(1, 2);
+            cameraActions.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+            cameraActions.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            findCameras.Dock = DockStyle.Fill;
+            cameraActions.Controls.Add(findCameras, 0, 0);
+            cameraActions.Controls.Add(cameraFeedback, 0, 1);
+            layout.Controls.Add(cameraActions, 0, 4);
+            Shown += delegate { RefreshCameras(settings.Camera1, settings.Camera2); };
             var cancel = ConsoleUi.Button("取消");
             cancel.DialogResult = DialogResult.Cancel;
             var save = ConsoleUi.Button("保存生效");
             ConsoleUi.Accent(save, ConsoleUi.Blue);
             save.Click += delegate
             {
+                var next = Current();
+                if (next.Camera1.Length > 0 && next.Camera1 == next.Camera2)
+                {
+                    cameraFeedback.Text = "两路相机请选择不同设备。";
+                    return;
+                }
                 EndTest();
-                Settings = Current();
+                Settings = next;
                 DialogResult = DialogResult.OK;
             };
             var footer = ConsoleUi.Flow(save, cancel);
             footer.FlowDirection = FlowDirection.RightToLeft;
-            layout.Controls.Add(footer, 0, 4);
+            layout.Controls.Add(footer, 0, 5);
             CancelButton = cancel;
             Controls.Add(layout);
             test.Click += delegate { StartTest(); };
+            findScale.Click += async delegate { await SearchScales(save); };
+            findCameras.Click += delegate { RefreshCameras(CameraId(cameraOne), CameraId(cameraTwo)); };
             timer.Tick += delegate { PollTest(); };
         }
 
@@ -163,29 +193,111 @@ namespace TuichePacking
             return card;
         }
 
-        private static ConsoleCard Camera(string name)
+        private static ConsoleCard Camera(string name, ComboBox selector)
         {
-            var body = ConsoleUi.Table(2, 5);
-            body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            foreach (int height in new[] { 24, 24, 24, 26, 32 })
+            var body = ConsoleUi.Table(1, 3);
+            foreach (int height in new[] { 28, 34, 28 })
                 body.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
-            var heading = ConsoleUi.Label(name + "　·　未接入", ConsoleUi.Ink, true);
-            body.Controls.Add(heading, 0, 0);
-            body.SetColumnSpan(heading, 2);
-            var link = ConsoleUi.Label("相机接口　等待设备 SDK / 协议");
-            body.Controls.Add(link, 0, 1);
-            body.SetColumnSpan(link, 2);
-            body.Controls.Add(ConsoleUi.Label("曝光 (ms)", ConsoleUi.Muted), 0, 2);
-            body.Controls.Add(ConsoleUi.Label("增益 (dB)", ConsoleUi.Muted), 1, 2);
-            body.Controls.Add(new TextBox { Text = "—", Enabled = false, Dock = DockStyle.Fill }, 0, 3);
-            body.Controls.Add(new TextBox { Text = "—", Enabled = false, Dock = DockStyle.Fill }, 1, 3);
-            var frame = ConsoleUi.Button("抓取测试帧");
-            frame.Enabled = false;
-            frame.Dock = DockStyle.Fill;
-            body.Controls.Add(frame, 0, 4);
-            body.SetColumnSpan(frame, 2);
+            body.Controls.Add(ConsoleUi.Label(name + "  ·  USB", ConsoleUi.Ink, true), 0, 0);
+            body.Controls.Add(selector, 0, 1);
+            body.Controls.Add(ConsoleUi.Label("曝光和增益由相机驱动管理", ConsoleUi.Muted), 0, 2);
             return Card(body);
+        }
+
+        private void RefreshCameras(string preferredOne, string preferredTwo)
+        {
+            UsbCamera[] devices;
+            try { devices = UsbCamera.Find(); }
+            catch (Exception error)
+            {
+                cameraFeedback.Text = "无法扫描 USB 相机：" + error.Message;
+                return;
+            }
+            if (preferredOne.Length == 0)
+            {
+                var first = devices.FirstOrDefault(camera => camera.Id != preferredTwo);
+                preferredOne = first == null ? "" : first.Id;
+            }
+            if (preferredTwo.Length == 0)
+            {
+                var second = devices.FirstOrDefault(camera => camera.Id != preferredOne);
+                preferredTwo = second == null ? "" : second.Id;
+            }
+            SetCameras(cameraOne, devices, preferredOne);
+            SetCameras(cameraTwo, devices, preferredTwo);
+            cameraFeedback.Text = devices.Length == 0 ? "未发现由 Windows 识别的 USB 视频设备。"
+                : "发现 " + devices.Length + " 台 USB 相机，可核对安装位置。";
+        }
+
+        private static void SetCameras(ComboBox selector, UsbCamera[] devices, string preferred)
+        {
+            selector.Items.Clear();
+            selector.Items.Add("未分配");
+            selector.Items.AddRange(devices);
+            if (preferred.Length > 0 && !devices.Any(camera => camera.Id == preferred))
+                selector.Items.Add(new UsbCamera { Id = preferred, Name = "原相机未连接" });
+            selector.SelectedItem = selector.Items.OfType<UsbCamera>().FirstOrDefault(camera => camera.Id == preferred);
+            if (selector.SelectedIndex < 0)
+                selector.SelectedIndex = 0;
+        }
+
+        private static string CameraId(ComboBox selector)
+        {
+            var camera = selector.SelectedItem as UsbCamera;
+            return camera == null ? "" : camera.Id;
+        }
+
+        private void UpdatePorts(string preferred)
+        {
+            ports.Items.Clear();
+            ports.Items.Add("不连接");
+            var names = SerialPort.GetPortNames().OrderBy(name => name).ToList();
+            if (preferred.Length > 0 && !names.Contains(preferred))
+                names.Add(preferred);
+            ports.Items.AddRange(names.Cast<object>().ToArray());
+            ports.SelectedIndex = preferred.Length == 0 ? 0 : ports.Items.IndexOf(preferred);
+        }
+
+        private async Task SearchScales(Button save)
+        {
+            EndTest();
+            var tokenSource = new CancellationTokenSource();
+            search = tokenSource;
+            var accepted = Current();
+            var alreadyOpen = livePort();
+            findScale.Enabled = test.Enabled = save.Enabled = ports.Enabled = baud.Enabled = false;
+            feedback.Text = "正在逐个检查可用串口与波特率…";
+            try
+            {
+                var matches = await Task.Run(() => DeviceDiscovery.FindScales(alreadyOpen, tokenSource.Token));
+                if (closing)
+                    return;
+                if (matches.Count == 1 && String.IsNullOrEmpty(alreadyOpen))
+                {
+                    UpdatePorts(matches[0].Port);
+                    baud.SelectedItem = matches[0].Baud;
+                    feedback.Text = String.Format("已识别 {0} / {1}，保存后连接。", matches[0].Port, matches[0].Baud);
+                }
+                else
+                {
+                    UpdatePorts(accepted.Port);
+                    if (matches.Count == 0)
+                        feedback.Text = String.IsNullOrEmpty(alreadyOpen) ? "未发现发送有效克数的串口。"
+                            : "保留当前连接 " + alreadyOpen + "，未发现其他秤。";
+                    else
+                        feedback.Text = "发现 " + String.Join("、", matches.Select(match => match.Port + " / " + match.Baud))
+                            + "；请确认选用的电子秤。";
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception error) { if (!closing) feedback.Text = "查找失败：" + error.Message; }
+            finally
+            {
+                search = null;
+                tokenSource.Dispose();
+                if (!closing)
+                    findScale.Enabled = test.Enabled = save.Enabled = ports.Enabled = baud.Enabled = true;
+            }
         }
 
         private DeviceSettings Current()
@@ -195,7 +307,7 @@ namespace TuichePacking
                 Port = ports.SelectedIndex <= 0 ? "" : (string)ports.SelectedItem,
                 Baud = (int)baud.SelectedItem,
                 Frequency = frequency.SelectedIndex == 0 ? 20 : 50,
-                Tolerance = tolerance.Value
+                Tolerance = tolerance.Value, Camera1 = CameraId(cameraOne), Camera2 = CameraId(cameraTwo)
             };
         }
 
@@ -253,6 +365,9 @@ namespace TuichePacking
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
+            closing = true;
+            if (search != null)
+                search.Cancel();
             EndTest();
             timer.Dispose();
             base.OnFormClosed(e);
