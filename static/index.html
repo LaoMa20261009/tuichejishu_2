@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>螃蟹装箱计数系统</title>
+<link rel="stylesheet" href="/style.css"><script src="/console.js" defer></script>
+</head>
+<body>
+<header><div class="brand"><div class="mark" aria-hidden="true">▦</div><div><h1>螃蟹装箱计数系统</h1><small>工业上位机装箱控制台</small></div></div><div class="tools"><span class="status" id="connection">电子秤未连接</span><button id="hardware">硬件配置</button></div></header>
+<main>
+<section class="scale panel" aria-label="电子秤">
+<div><h2>实时称重</h2><small id="reading-status">等待电子秤数据</small></div>
+<div class="reading"><strong id="weight">—</strong> <span>g</span></div>
+<div class="tools"><button id="tare" disabled>去皮</button></div>
+</section>
+<div id="notice" role="status" hidden></div>
+<div class="workspace panel">
+<aside>
+<div class="section-title"><h2>配货单任务</h2><button class="primary" id="open-import">＋ 导入配货单</button></div>
+<div class="tabs"><button id="pending" aria-pressed="true">待作业</button><button id="completed" aria-pressed="false">已完成</button></div>
+<div id="tasks" class="tasks"></div><div id="totals" class="summary"></div>
+</aside>
+<section class="work">
+<div class="section-title"><div><h2 id="task-title">装箱工作台</h2><small id="task-meta">导入配货单后选择箱任务</small></div><span class="status" id="task-state" hidden></span></div>
+<div class="work-grid">
+<div class="specs"><h3>配货规格</h3><div id="items"></div></div>
+<div class="ledger">
+<div class="ledger-title"><h3>装箱流水</h3><small id="item-meta">请选择规格</small></div>
+<form id="count" hidden><label>变动只数 <input id="quantity" type="number" min="1" max="999999" value="1" required></label><button class="primary" value="1">放入</button><button value="-1">取出</button><button id="capture" type="button" title="记录与上次去皮或称重登记相比的重量变化">称重登记</button></form>
+<div class="scroll"><table><thead><tr><th>记录时间</th><th>操作</th><th>变动只数</th><th>重量变动</th></tr></thead><tbody id="ledger"></tbody></table></div>
+</div>
+</div>
+<footer><div><span id="progress-label">当前整箱进度</span><progress id="progress" max="1" value="0"></progress></div><button class="primary" id="finish" disabled>完成装箱</button></footer>
+</section>
+</div>
+</main>
+<dialog id="import"><div class="section-title"><h2>导入配货单文件</h2><button aria-label="关闭" data-close>×</button></div><div class="dialog-body">
+<label id="drop" class="drop">点击选择或拖入配货单<input id="file" type="file" accept=".csv,.xlsx,.xls"><small>Excel / CSV · 最大 20 MB</small></label>
+<p>首行须包含商品名称、门店名称、配货数量、箱号。可选订单编号。Excel 读取首张工作表，合并箱号的下方空白行接续同门店上一箱。</p>
+<p id="import-info" role="status"></p>
+<div class="scroll preview"><table><thead><tr><th>订单编号 / 配货批次</th><th>门店名称</th><th>箱号</th><th>商品名称</th><th>配货数量</th></tr></thead><tbody id="preview"></tbody></table></div>
+</div><div class="dialog-actions"><button data-close>取消</button><button class="primary" id="commit" disabled>确定导入</button></div></dialog>
+<dialog id="device"><div class="section-title"><h2>电子秤串口配置</h2><button aria-label="关闭" data-close>×</button></div><div class="dialog-body">
+<p>支持 Chromium 的 Web Serial。串口须连续发送以换行结束的克数，例如 <code>153.2 g</code>。</p>
+<label>波特率 <select id="baud"><option>9600</option><option>19200</option><option>115200</option></select></label>
+<p>先在当前箱去皮，放入或取出同一规格，再输入变动只数并点击称重登记。</p>
+<p id="device-info" role="status"></p></div><div class="dialog-actions"><button id="disconnect" disabled>断开电子秤</button><button class="primary" id="connect">选择串口并连接</button></div></dialog>
+</body>
+</html>
