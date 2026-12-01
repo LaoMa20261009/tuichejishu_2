@@ -98,13 +98,14 @@ namespace TuichePacking
         {
             this.activeSample = activeSample;
             this.livePort = livePort;
-            Text = "硬件参数通讯配置";
+            SuspendLayout();
+            ConsoleUi.ConfigureForm(this);
+            Text = "配置";
             ClientSize = new Size(425, 618);
             StartPosition = FormStartPosition.Manual;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = MinimizeBox = false;
             ShowInTaskbar = false;
-            BackColor = ConsoleUi.Canvas;
 
             UpdatePorts(settings.Port);
             baud.Items.AddRange(DeviceDiscovery.BaudRates.Cast<object>().ToArray());
@@ -117,7 +118,7 @@ namespace TuichePacking
             layout.Padding = new Padding(12);
             foreach (int height in new[] { 37, 222, 105, 105, 65, 45 })
                 layout.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
-            layout.Controls.Add(ConsoleUi.Label("⚙　硬件参数通讯配置", ConsoleUi.Blue, true), 0, 0);
+            layout.Controls.Add(ConsoleUi.Label("⚙　配置", ConsoleUi.Blue, true), 0, 0);
             var scale = ConsoleUi.Table(2, 7);
             scale.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             scale.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
@@ -153,7 +154,11 @@ namespace TuichePacking
             cameraActions.Controls.Add(findCameras, 0, 0);
             cameraActions.Controls.Add(cameraFeedback, 0, 1);
             layout.Controls.Add(cameraActions, 0, 4);
-            Shown += delegate { RefreshCameras(settings.Camera1, settings.Camera2); };
+            Shown += delegate
+            {
+                ConsoleUi.FitToDesktop(this);
+                RefreshCameras(settings.Camera1, settings.Camera2);
+            };
             var cancel = ConsoleUi.Button("取消");
             cancel.DialogResult = DialogResult.Cancel;
             var save = ConsoleUi.Button("保存生效");
@@ -174,7 +179,12 @@ namespace TuichePacking
             footer.FlowDirection = FlowDirection.RightToLeft;
             layout.Controls.Add(footer, 0, 5);
             CancelButton = cancel;
-            Controls.Add(layout);
+            layout.Dock = DockStyle.Top;
+            layout.Height = 603;
+            var viewport = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
+            viewport.Controls.Add(layout);
+            Controls.Add(viewport);
+            ResumeLayout(true);
             test.Click += delegate { StartTest(); };
             findScale.Click += async delegate { await SearchScales(save); };
             findCameras.Click += delegate { RefreshCameras(CameraId(cameraOne), CameraId(cameraTwo)); };

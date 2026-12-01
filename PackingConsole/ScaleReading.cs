@@ -52,15 +52,6 @@ namespace TuichePacking
 
         internal string ShortName { get { return Rope.Length == 0 ? Name : Rope + " · " + Name; } }
 
-        internal int InferCount(decimal grams, decimal tolerance)
-        {
-            if (!HasRange || Math.Abs(grams) <= tolerance)
-                return 0;
-            var change = Math.Abs(grams);
-            var first = Math.Max(1, Decimal.Ceiling((change - tolerance) / Maximum));
-            var last = Decimal.Floor((change + tolerance) / Minimum);
-            return first == last && first <= 999999 ? (int)first * Math.Sign(grams) : 0;
-        }
     }
 
     internal static class ScaleProtocol

@@ -1,24 +1,66 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Linq;
 using System.Windows.Forms;
 
 namespace TuichePacking
 {
     internal static class ConsoleUi
     {
-        internal static readonly Color Canvas = Color.FromArgb(246, 249, 255);
-        internal static readonly Color Tint = Color.FromArgb(237, 243, 255);
-        internal static readonly Color Line = Color.FromArgb(218, 230, 250);
-        internal static readonly Color Ink = Color.FromArgb(11, 28, 48);
-        internal static readonly Color Muted = Color.FromArgb(76, 89, 104);
-        internal static readonly Color Blue = Color.FromArgb(0, 97, 148);
-        internal static readonly Color Green = Color.FromArgb(0, 105, 71);
-        internal static readonly Color Mint = Color.FromArgb(223, 246, 237);
-        internal static readonly Color Red = Color.FromArgb(168, 25, 30);
-        internal static readonly Color Rose = Color.FromArgb(251, 237, 237);
+        internal static readonly Color Canvas = Color.FromArgb(244, 248, 253);
+        internal static readonly Color Tint = Color.FromArgb(233, 241, 250);
+        internal static readonly Color Line = Color.FromArgb(214, 227, 242);
+        internal static readonly Color Ink = Color.FromArgb(19, 41, 62);
+        internal static readonly Color Muted = Color.FromArgb(65, 83, 102);
+        internal static readonly Color Blue = Color.FromArgb(0, 92, 143);
+        internal static readonly Color Green = Color.FromArgb(0, 100, 67);
+        internal static readonly Color Mint = Color.FromArgb(225, 245, 236);
+        internal static readonly Color Red = Color.FromArgb(157, 32, 36);
+        internal static readonly Color Rose = Color.FromArgb(251, 237, 238);
 
-        internal static readonly Font BoldFont = new Font(SystemFonts.MessageBoxFont, FontStyle.Bold);
+        private static readonly FontFamily InterfaceFamily = SelectFontFamily();
+        internal static readonly Font BodyFont = new Font(InterfaceFamily, 9f, FontStyle.Regular);
+        internal static readonly Font BoldFont = new Font(InterfaceFamily, 9f, FontStyle.Bold);
+        internal static readonly Font TitleFont = new Font(InterfaceFamily, 15f, FontStyle.Bold);
+        internal static readonly Font WeightFont = new Font(InterfaceFamily, 23f, FontStyle.Bold);
+
+        private static FontFamily SelectFontFamily()
+        {
+            var installed = FontFamily.Families;
+            foreach (var name in new[] { "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI" })
+            {
+                var family = installed.FirstOrDefault(candidate => String.Equals(candidate.Name, name, StringComparison.OrdinalIgnoreCase));
+                if (family != null && family.IsStyleAvailable(FontStyle.Regular) && family.IsStyleAvailable(FontStyle.Bold))
+                    return family;
+            }
+            return FontFamily.GenericSansSerif;
+        }
+
+        internal static void ConfigureForm(Form form)
+        {
+            form.Font = BodyFont;
+            form.ForeColor = Ink;
+            form.BackColor = Canvas;
+            form.AutoScaleDimensions = new SizeF(96f, 96f);
+            form.AutoScaleMode = AutoScaleMode.Dpi;
+        }
+
+        internal static void FitToDesktop(Form form)
+        {
+            var area = Screen.FromControl(form).WorkingArea;
+            var size = new Size(Math.Min(form.Width, area.Width), Math.Min(form.Height, area.Height));
+            form.MinimumSize = new Size(Math.Min(form.MinimumSize.Width, size.Width),
+                Math.Min(form.MinimumSize.Height, size.Height));
+            var left = Math.Max(area.Left, Math.Min(form.Left, area.Right - size.Width));
+            var top = Math.Max(area.Top, Math.Min(form.Top, area.Bottom - size.Height));
+            form.SetBounds(left, top, size.Width, size.Height);
+        }
+
+        internal static int Px(Graphics drawing, int logical)
+        {
+            return Math.Max(1, (int)Math.Round(logical * drawing.DpiX / 96f));
+        }
 
         internal static Label Label(string text, Color? color = null, bool bold = false)
         {
@@ -26,7 +68,7 @@ namespace TuichePacking
             {
                 Text = text, ForeColor = color ?? Ink, Dock = DockStyle.Fill,
                 AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft,
-                Font = bold ? BoldFont : SystemFonts.MessageBoxFont
+                Font = bold ? BoldFont : BodyFont, UseCompatibleTextRendering = false
             };
         }
 
@@ -36,7 +78,7 @@ namespace TuichePacking
             {
                 Text = text, Width = 95, Height = 33, FlatStyle = FlatStyle.Flat,
                 BackColor = Tint, ForeColor = Ink, UseVisualStyleBackColor = false,
-                Cursor = Cursors.Hand
+                Cursor = Cursors.Hand, Font = BodyFont, UseCompatibleTextRendering = false
             };
             button.FlatAppearance.BorderColor = Line;
             return button;
@@ -84,6 +126,7 @@ namespace TuichePacking
             grid.RowHeadersVisible = false;
             grid.AllowUserToAddRows = grid.AllowUserToDeleteRows = grid.AllowUserToResizeRows = false;
             grid.BackgroundColor = Color.White;
+            grid.Font = BodyFont;
             grid.BorderStyle = BorderStyle.None;
             grid.GridColor = Line;
             grid.CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal;
@@ -101,7 +144,8 @@ namespace TuichePacking
             grid.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
             grid.AlternatingRowsDefaultCellStyle.BackColor = Canvas;
             grid.ColumnHeadersDefaultCellStyle.BackColor = Tint;
-            grid.ColumnHeadersDefaultCellStyle.ForeColor = Muted;
+            grid.ColumnHeadersDefaultCellStyle.ForeColor = Ink;
+            grid.ColumnHeadersDefaultCellStyle.Font = BoldFont;
             grid.ColumnHeadersDefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
             foreach (var header in headers)
                 grid.Columns.Add(new DataGridViewTextBoxColumn
@@ -158,14 +202,15 @@ namespace TuichePacking
             var fill = Enabled ? BackColor : ConsoleUi.Tint;
             if (Enabled && ClientRectangle.Contains(PointToClient(Cursor.Position)))
                 fill = ControlPaint.Light(fill, 0.16f);
-            using (var path = ConsoleUi.Rounded(new Rectangle(0, 0, Width - 1, Height - 1), 6))
+            using (var path = ConsoleUi.Rounded(new Rectangle(0, 0, Width - 1, Height - 1), ConsoleUi.Px(e.Graphics, 6)))
             using (var brush = new SolidBrush(fill))
             using (var border = new Pen(Enabled ? FlatAppearance.BorderColor : ConsoleUi.Line))
             {
                 e.Graphics.FillPath(brush, path);
                 e.Graphics.DrawPath(border, path);
             }
-            TextRenderer.DrawText(e.Graphics, Text, Font, new Rectangle(4, 1, Width - 8, Height - 2),
+            int inset = ConsoleUi.Px(e.Graphics, 4);
+            TextRenderer.DrawText(e.Graphics, Text, Font, Rectangle.Inflate(ClientRectangle, -inset, 0),
                 Enabled ? ForeColor : ConsoleUi.Muted,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.WordBreak);
             if (Focused && ShowFocusCues)
@@ -175,6 +220,8 @@ namespace TuichePacking
 
     internal sealed class ConsoleBadge : Label
     {
+        internal TextFormatFlags Alignment = TextFormatFlags.HorizontalCenter;
+
         internal ConsoleBadge()
         {
             Font = ConsoleUi.BoldFont;
@@ -190,11 +237,12 @@ namespace TuichePacking
         {
             if (Width < 10 || Height < 6) return;
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var shape = ConsoleUi.Rounded(new Rectangle(0, 0, Width - 1, Height - 1), 9))
+            using (var shape = ConsoleUi.Rounded(new Rectangle(0, 0, Width - 1, Height - 1), ConsoleUi.Px(e.Graphics, 8)))
             using (var fill = new SolidBrush(BackColor))
                 e.Graphics.FillPath(fill, shape);
-            TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, ForeColor,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+            var area = Rectangle.Inflate(ClientRectangle, -ConsoleUi.Px(e.Graphics, 3), 0);
+            TextRenderer.DrawText(e.Graphics, Text, Font, area, ForeColor,
+                Alignment | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
         }
     }
 
@@ -214,12 +262,12 @@ namespace TuichePacking
             var text = correction ? ConsoleUi.Red : e.ColumnIndex == 0 ? ConsoleUi.Blue : ConsoleUi.Green;
             var tint = correction ? Color.FromArgb(247, 213, 213)
                 : e.ColumnIndex == 0 ? ConsoleUi.Line : ConsoleUi.Mint;
-            var size = TextRenderer.MeasureText(value, ConsoleUi.BoldFont);
-            var width = Math.Max(1, Math.Min(size.Width + 9, e.CellBounds.Width - 8));
-            var height = Math.Min(24, e.CellBounds.Height - 4);
+            var size = TextRenderer.MeasureText(e.Graphics, value, ConsoleUi.BoldFont);
+            var width = Math.Max(1, Math.Min(size.Width + ConsoleUi.Px(e.Graphics, 9), e.CellBounds.Width - ConsoleUi.Px(e.Graphics, 8)));
+            var height = Math.Min(ConsoleUi.Px(e.Graphics, 25), e.CellBounds.Height - 4);
             var chip = new Rectangle(e.CellBounds.X + (e.CellBounds.Width - width) / 2,
                 e.CellBounds.Y + (e.CellBounds.Height - height) / 2, width, height);
-            using (var path = ConsoleUi.Rounded(chip, 8))
+            using (var path = ConsoleUi.Rounded(chip, ConsoleUi.Px(e.Graphics, 8)))
             using (var brush = new SolidBrush(tint))
             {
                 var mode = e.Graphics.SmoothingMode;
@@ -235,40 +283,62 @@ namespace TuichePacking
 
     internal sealed class DeviceTag : Label
     {
-        internal string Device { get; set; }
+        private readonly string device;
+        private string endpoint = "";
 
         internal DeviceTag(string device)
         {
-            Device = device;
+            this.device = device;
             Dock = DockStyle.Fill;
             AccessibleName = device;
             Font = ConsoleUi.BoldFont;
             DoubleBuffered = true;
         }
 
+        internal void SetConnection(string portName, string state, bool ready)
+        {
+            var color = ready ? ConsoleUi.Green : ConsoleUi.Muted;
+            if (endpoint == portName && Text == state && ForeColor == color)
+                return;
+            endpoint = portName;
+            Text = state;
+            ForeColor = color;
+            AccessibleDescription = state + "，端口 " + (portName.Length == 0 ? "未连接" : portName);
+            Invalidate();
+        }
+
         protected override void OnPaint(PaintEventArgs e)
         {
-            e.Graphics.Clear(Color.White);
-            if (Width < 10 || Height < 13) return;
-            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var background = ConsoleUi.Rounded(new Rectangle(0, 0, Width - 1, Height - 1), 8))
+            e.Graphics.Clear(ConsoleUi.SolidBackground(this));
+            if (Width < 10 || Height < 15)
+                return;
+            var drawing = e.Graphics;
+            drawing.SmoothingMode = SmoothingMode.AntiAlias;
+            var inset = ConsoleUi.Px(drawing, 9);
+            using (var background = ConsoleUi.Rounded(new Rectangle(0, 0, Width - 1, Height - 1), inset))
             using (var fill = new SolidBrush(ConsoleUi.Tint))
             using (var pen = new Pen(ConsoleUi.Line))
             {
-                e.Graphics.FillPath(fill, background);
-                e.Graphics.DrawPath(pen, background);
+                drawing.FillPath(fill, background);
+                drawing.DrawPath(pen, background);
             }
-            int badgeWidth = TextRenderer.MeasureText(Text, Font).Width + 12;
-            var badge = new Rectangle(Math.Max(6, Width - badgeWidth - 7), 6, badgeWidth, Height - 12);
-            if (badge.Height <= 0)
+            var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine;
+            var available = Width - 2 * inset;
+            var badgeWidth = Math.Min(available / 2, TextRenderer.MeasureText(drawing, Text, Font).Width + inset);
+            var upper = Height / 2 + ConsoleUi.Px(drawing, 3);
+            var badge = new Rectangle(Width - badgeWidth - inset, ConsoleUi.Px(drawing, 5), badgeWidth,
+                upper - ConsoleUi.Px(drawing, 6));
+            if (badge.Width < 1 || badge.Height < 1)
                 return;
-            using (var path = ConsoleUi.Rounded(badge, 6))
+            using (var path = ConsoleUi.Rounded(badge, ConsoleUi.Px(drawing, 6)))
             using (var fill = new SolidBrush(ForeColor == ConsoleUi.Green ? ConsoleUi.Mint : ConsoleUi.Line))
-                e.Graphics.FillPath(fill, path);
-            TextRenderer.DrawText(e.Graphics, Text, Font, badge, ForeColor,
-                TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.SingleLine);
-            TextRenderer.DrawText(e.Graphics, Device, Font, new Rectangle(7, 0, Math.Max(0, badge.Left - 10), Height), ConsoleUi.Ink,
-                TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+                drawing.FillPath(fill, path);
+            TextRenderer.DrawText(drawing, Text, Font, badge, ForeColor, flags | TextFormatFlags.HorizontalCenter);
+            TextRenderer.DrawText(drawing, device, Font, new Rectangle(inset, 0, Math.Max(1, badge.Left - inset), upper),
+                ConsoleUi.Ink, flags);
+            var portText = "端口  " + (endpoint.Length == 0 ? "—" : endpoint);
+            TextRenderer.DrawText(drawing, portText, ConsoleUi.BodyFont,
+                new Rectangle(inset, upper - 1, available, Height - upper - 2), ConsoleUi.Muted, flags);
         }
     }
 
@@ -298,17 +368,9 @@ namespace TuichePacking
             if (Width < 10 || Height < 10)
                 return;
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var path = new GraphicsPath())
-            using (var pen = new Pen(Outline, Outline == ConsoleUi.Line ? 1 : 2))
-            {
-                int w = Width - 2, h = Height - 2, r = 9;
-                path.AddArc(1, 1, r, r, 180, 90);
-                path.AddArc(w - r, 1, r, r, 270, 90);
-                path.AddArc(w - r, h - r, r, r, 0, 90);
-                path.AddArc(1, h - r, r, r, 90, 90);
-                path.CloseFigure();
+            using (var path = ConsoleUi.Rounded(new Rectangle(1, 1, Width - 2, Height - 2), ConsoleUi.Px(e.Graphics, 10)))
+            using (var pen = new Pen(Outline, ConsoleUi.Px(e.Graphics, Outline == ConsoleUi.Line ? 1 : 2)))
                 e.Graphics.DrawPath(pen, path);
-            }
         }
     }
 

@@ -17,11 +17,12 @@ namespace TuichePacking
 
         internal ImportDialog()
         {
+            SuspendLayout();
+            ConsoleUi.ConfigureForm(this);
             Text = "导入配货单文件";
             StartPosition = FormStartPosition.CenterParent;
             ClientSize = new Size(850, 510);
             MinimumSize = new Size(690, 445);
-            BackColor = ConsoleUi.Canvas;
             ShowInTaskbar = false;
             var form = ConsoleUi.Table(1, 6);
             form.Padding = new Padding(14);
@@ -73,6 +74,8 @@ namespace TuichePacking
             AcceptButton = confirm;
             CancelButton = cancel;
             Controls.Add(form);
+            ResumeLayout(true);
+            Shown += delegate { ConsoleUi.FitToDesktop(this); };
         }
 
         internal void LoadPreview(string path)

@@ -5,6 +5,8 @@ using System.IO.Ports;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
+using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 
 namespace TuichePacking
@@ -65,8 +67,13 @@ namespace TuichePacking
     {
         internal string Id;
         internal string Name;
+        internal string PortName;
+        internal string Location;
 
-        public override string ToString() { return Name; }
+        public override string ToString()
+        {
+            return String.IsNullOrEmpty(PortName) ? Name : Name + "  ·  " + PortName;
+        }
 
         internal static UsbCamera[] Find()
         {
@@ -94,7 +101,11 @@ namespace TuichePacking
                             string id;
                             item[0].GetDisplayName(context, null, out id);
                             if (IsUsbPath(id))
-                                result.Add(new UsbCamera { Id = id, Name = ReadName(item[0], context) });
+                            {
+                                var camera = new UsbCamera { Id = id, Name = ReadName(item[0], context) };
+                                camera.ReadUsbLocation();
+                                result.Add(camera);
+                            }
                         }
                         catch (COMException) { }
                         finally { Marshal.ReleaseComObject(item[0]); }
@@ -117,6 +128,84 @@ namespace TuichePacking
                 && (path.IndexOf("usb#", StringComparison.OrdinalIgnoreCase) >= 0
                     || path.IndexOf(@"usb\", StringComparison.OrdinalIgnoreCase) >= 0);
         }
+
+        private static readonly Guid DeviceProperties = new Guid("A45C254E-DF1C-4EFD-8020-67D146A850E0");
+        private static readonly Regex HubPort = new Regex(@"Port_#([0-9]+)\.Hub_#([0-9]+)",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        private static readonly Regex UsbPathPart = new Regex(@"(?:^|#)USB(ROOT)?\(([0-9]+)\)",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        internal static string UsbInstanceId(string path)
+        {
+            if (String.IsNullOrEmpty(path))
+                return "";
+            var index = path.IndexOf("usb#", StringComparison.OrdinalIgnoreCase);
+            if (index >= 0)
+            {
+                var parts = path.Substring(index).Split('#');
+                return parts.Length >= 3 ? String.Join(@"\", parts.Take(3)) : "";
+            }
+            index = path.IndexOf(@"usb\", StringComparison.OrdinalIgnoreCase);
+            return index >= 0 ? path.Substring(index).TrimEnd('\\') : "";
+        }
+
+        internal static string FormatUsbPort(string information, string path)
+        {
+            var match = HubPort.Match(information ?? "");
+            if (match.Success)
+                return "USB " + TrimZeros(match.Groups[2].Value) + "-" + TrimZeros(match.Groups[1].Value);
+            var nodes = UsbPathPart.Matches(path ?? "").Cast<Match>().ToArray();
+            var ports = nodes.Where(node => !node.Groups[1].Success)
+                .Select(node => TrimZeros(node.Groups[2].Value)).ToArray();
+            if (ports.Length == 0)
+                return "";
+            var root = nodes.FirstOrDefault(node => node.Groups[1].Success);
+            return "USB " + (root == null ? "" : TrimZeros(root.Groups[2].Value) + "/") + String.Join(".", ports);
+        }
+
+        private static string TrimZeros(string number)
+        {
+            var trimmed = number.TrimStart('0');
+            return trimmed.Length == 0 ? "0" : trimmed;
+        }
+
+        private void ReadUsbLocation()
+        {
+            var instanceId = UsbInstanceId(Id);
+            uint node;
+            if (instanceId.Length == 0 || CM_Locate_DevNodeW(out node, instanceId, 0) != 0)
+                return;
+            var information = ReadProperty(node, 15);
+            var path = ReadProperty(node, 37);
+            PortName = FormatUsbPort(information, path);
+            Location = String.Join("  ·  ", new[] { information, path }.Where(value => value.Length > 0));
+        }
+
+        private static string ReadProperty(uint node, uint property)
+        {
+            var key = new DevicePropertyKey { Format = DeviceProperties, Id = property };
+            var buffer = new byte[4096];
+            uint type;
+            uint length = (uint)buffer.Length;
+            if (CM_Get_DevNode_PropertyW(node, ref key, out type, buffer, ref length, 0) != 0)
+                return "";
+            // The first entry of LocationPaths is the preferred physical connection path.
+            return Encoding.Unicode.GetString(buffer, 0, (int)length).Split('\0')[0];
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct DevicePropertyKey
+        {
+            internal Guid Format;
+            internal uint Id;
+        }
+
+        [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        private static extern uint CM_Locate_DevNodeW(out uint node, string deviceId, uint flags);
+
+        [DllImport("cfgmgr32.dll", ExactSpelling = true)]
+        private static extern uint CM_Get_DevNode_PropertyW(uint node, ref DevicePropertyKey key, out uint type,
+            [Out] byte[] data, ref uint length, uint flags);
 
         [DllImport("ole32.dll")]
         private static extern int CreateBindCtx(uint reserved, out IBindCtx context);
