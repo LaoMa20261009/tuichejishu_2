@@ -38,6 +38,9 @@
     <Compile Include="PackingState.cs" />
     <Compile Include="DispatchImport.cs" />
     <Compile Include="MainForm.cs" />
+    <Compile Include="ConsoleUi.cs" />
+    <Compile Include="ScaleReading.cs" />
+    <Compile Include="ImportDialog.cs" />
     <Compile Include="DeviceDialog.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
     <EmbeddedResource Include="lib\ExcelDataReader.dll">
