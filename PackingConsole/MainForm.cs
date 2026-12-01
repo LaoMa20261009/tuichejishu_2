@@ -73,7 +73,7 @@ namespace TuichePacking
         internal MainForm(PackingState state)
         {
             this.state = state;
-            Text = "螃蟹装箱计数系统";
+            Text = "螃蟹装箱计数系统 2.5";
             SuspendLayout();
             ConsoleUi.ConfigureForm(this);
             StartPosition = FormStartPosition.CenterScreen;
@@ -81,6 +81,7 @@ namespace TuichePacking
             ClientSize = new Size(1280, 820);
 
             var shell = ConsoleUi.Table(1, 3);
+            shell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             shell.Padding = new Padding(11, 0, 11, 10);
             shell.RowStyles.Add(new RowStyle(SizeType.Absolute, 75));
             shell.RowStyles.Add(new RowStyle(SizeType.Absolute, 78));
@@ -191,50 +192,69 @@ namespace TuichePacking
 
         private Control BuildTasks()
         {
-            var layout = ConsoleUi.Table(1, 4);
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 43));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
-            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
-
-            var heading = ConsoleUi.Table(2, 1);
-            heading.Padding = new Padding(9, 0, 7, 0);
-            heading.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            heading.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 125));
-            heading.Controls.Add(ConsoleUi.Label("▣  配货单任务列表", ConsoleUi.Ink, true), 0, 0);
-            var import = ConsoleUi.Button("导入配货单");
+            var body = new ConsoleCard { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 4, 0), Padding = new Padding(1) };
+            var heading = new Panel { Dock = DockStyle.Top, Height = 46 };
+            var title = ConsoleUi.Label("▣  配货单任务列表", ConsoleUi.Ink, true);
+            title.Dock = DockStyle.None;
+            var import = ConsoleUi.Button("导入");
             import.Name = "ImportDispatch";
+            import.AccessibleName = "导入配货单";
             ConsoleUi.Accent(import, ConsoleUi.Blue);
-            import.Dock = DockStyle.Fill;
-            import.Margin = new Padding(0, 5, 0, 5);
             import.Click += delegate { Guard(Import); };
-            heading.Controls.Add(import, 1, 0);
-            layout.Controls.Add(heading, 0, 0);
+            tips.SetToolTip(import, "导入配货单（Excel 或 CSV）");
+            heading.Controls.Add(title);
+            heading.Controls.Add(import);
+            heading.Layout += delegate
+            {
+                int inset = LayoutPixels(9);
+                int width = Math.Min(LayoutPixels(82), Math.Max(1, heading.ClientSize.Width / 3));
+                heading.SuspendLayout();
+                import.SetBounds(Math.Max(0, heading.ClientSize.Width - inset - width), LayoutPixels(6),
+                    width, Math.Max(1, heading.ClientSize.Height - 2 * LayoutPixels(6)));
+                title.SetBounds(inset, 0, Math.Max(1, import.Left - 2 * inset), heading.ClientSize.Height);
+                heading.ResumeLayout(false);
+            };
 
-            var tabs = ConsoleUi.Table(3, 1);
-            tabs.Padding = new Padding(8, 0, 8, 0);
-            for (int column = 0; column < 3; column++)
-                tabs.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 3));
-            pendingTab.Dock = doneTab.Dock = allTab.Dock = DockStyle.Fill;
-            tabs.Controls.Add(pendingTab, 0, 0);
-            tabs.Controls.Add(doneTab, 1, 0);
-            tabs.Controls.Add(allTab, 2, 0);
-            layout.Controls.Add(tabs, 0, 1);
-            layout.Controls.Add(tasks, 0, 2);
+            var tabs = new Panel { Dock = DockStyle.Top, Height = 40 };
+            var filters = new[] { pendingTab, doneTab, allTab };
+            tabs.Controls.AddRange(filters);
+            tabs.Layout += delegate
+            {
+                int inset = LayoutPixels(8), gap = LayoutPixels(5), top = LayoutPixels(3);
+                int available = Math.Max(3, tabs.ClientSize.Width - 2 * (inset + gap));
+                tabs.SuspendLayout();
+                for (int i = 0; i < filters.Length; i++)
+                {
+                    int left = available * i / filters.Length;
+                    int right = available * (i + 1) / filters.Length;
+                    filters[i].SetBounds(inset + gap * i + left, top, right - left, Math.Max(1, tabs.Height - 2 * top));
+                }
+                tabs.ResumeLayout(false);
+            };
+
+            totals.Dock = DockStyle.Bottom;
+            totals.Height = 36;
             totals.BackColor = ConsoleUi.Tint;
             totals.Padding = new Padding(8, 0, 0, 0);
-            layout.Controls.Add(totals, 0, 3);
-            return Surface(layout, new Padding(0, 0, 4, 0), new Padding(1));
+            body.Controls.Add(tasks);
+            body.Controls.Add(totals);
+            body.Controls.Add(tabs);
+            body.Controls.Add(heading);
+            return body;
+        }
+
+        private int LayoutPixels(int logical)
+        {
+            return Math.Max(1, (int)Math.Round(CurrentAutoScaleDimensions.Width * logical / 96f));
         }
 
         private Control BuildWorkbench()
         {
-            var layout = ConsoleUi.Table(1, 6);
+            var layout = ConsoleUi.Table(1, 4);
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             foreach (int height in new[] { 43, 102, 35 })
                 layout.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 57));
 
             var batch = ConsoleUi.Table(4, 1);
             batch.Padding = new Padding(8, 0, 8, 0);
@@ -265,32 +285,12 @@ namespace TuichePacking
             layout.Controls.Add(ledgerTitle, 0, 2);
             ledger.Margin = Padding.Empty;
             ledger.RowTemplate.Height = 86;
+            ledger.ColumnHeadersHeight = 66;
             ledger.ScrollBars = ScrollBars.Vertical;
             ledger.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleLeft;
             ledger.ColumnHeadersDefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleLeft;
             ledger.DefaultCellStyle.Padding = ledger.ColumnHeadersDefaultCellStyle.Padding = new Padding(9, 0, 3, 0);
             layout.Controls.Add(ledger, 0, 3);
-
-            var countBar = ConsoleUi.Table(3, 1);
-            countBar.BackColor = ConsoleUi.Canvas;
-            countBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 312));
-            countBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 103));
-            countBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            var countLabel = ConsoleUi.Label("模拟存放  数量", ConsoleUi.Ink, true);
-            countLabel.Dock = DockStyle.None;
-            countLabel.Width = 97;
-            countLabel.Height = 33;
-            quantity.AccessibleName = "模拟数量";
-            quantity.Margin = new Padding(1, 9, 3, 2);
-            add.Width = remove.Width = 54;
-            ConsoleUi.Accent(add, ConsoleUi.Blue);
-            capture.Width = 88;
-            capture.Anchor = AnchorStyles.Left;
-            countBar.Controls.Add(ConsoleUi.Flow(countLabel, quantity, add, remove), 0, 0);
-            countBar.Controls.Add(capture, 1, 0);
-            countBar.Controls.Add(status, 2, 0);
-            status.MouseEnter += delegate { tips.SetToolTip(status, status.Text); };
-            layout.Controls.Add(countBar, 0, 4);
 
             var footer = ConsoleUi.Table(3, 1);
             footer.BackColor = ConsoleUi.Tint;
@@ -308,8 +308,60 @@ namespace TuichePacking
             finish.Height = 37;
             ConsoleUi.Accent(finish, ConsoleUi.Green);
             footer.Controls.Add(finish, 2, 0);
-            layout.Controls.Add(footer, 0, 5);
-            return Surface(layout, new Padding(0), new Padding(1));
+            footer.Dock = DockStyle.Bottom;
+            footer.Height = 57;
+            var body = new ConsoleCard { Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = new Padding(1) };
+            body.Controls.Add(layout);
+            body.Controls.Add(BuildSimulationBar());
+            body.Controls.Add(footer);
+            return body;
+        }
+
+        private Control BuildSimulationBar()
+        {
+            var bar = new Panel { Dock = DockStyle.Bottom, Height = 48, BackColor = ConsoleUi.Canvas };
+            var label = ConsoleUi.Label("模拟存放 · 数量", ConsoleUi.Ink, true);
+            label.Dock = DockStyle.None;
+            status.Dock = DockStyle.None;
+            quantity.AccessibleName = "模拟数量";
+            ConsoleUi.Accent(add, ConsoleUi.Blue);
+            status.MouseEnter += delegate { tips.SetToolTip(status, status.Text); };
+            bar.Controls.AddRange(new Control[] { label, quantity, add, remove, capture, status });
+            bar.Layout += delegate
+            {
+                int gap = LayoutPixels(6);
+                int row = LayoutPixels(44);
+                bool compact = bar.ClientSize.Width < LayoutPixels(400);
+                int firstWidth = bar.ClientSize.Width - 5 * gap;
+                bar.SuspendLayout();
+                bar.Height = compact ? 2 * row : row;
+                label.Text = compact ? "数量" : "模拟存放 · 数量";
+                int labelWidth = LayoutPixels(compact ? 40 : 101);
+                int numberWidth = LayoutPixels(66);
+                int buttonWidth = LayoutPixels(51);
+                if (compact && labelWidth + numberWidth + 2 * buttonWidth > firstWidth)
+                {
+                    labelWidth = Math.Max(1, firstWidth / 6);
+                    numberWidth = Math.Max(1, firstWidth / 3);
+                    buttonWidth = Math.Max(1, (firstWidth - labelWidth - numberWidth) / 2);
+                }
+
+                int left = gap, height = row - 2 * gap;
+                label.SetBounds(left, gap, labelWidth, height);
+                left = label.Right + gap;
+                quantity.SetBounds(left, (row - quantity.PreferredHeight) / 2, numberWidth, quantity.PreferredHeight);
+                left = quantity.Right + gap;
+                add.SetBounds(left, gap, buttonWidth, height);
+                left = add.Right + gap;
+                remove.SetBounds(left, gap, buttonWidth, height);
+                int extraTop = compact ? row + gap : gap;
+                left = compact ? gap : remove.Right + gap;
+                capture.SetBounds(left, extraTop, LayoutPixels(83), height);
+                left = capture.Right + gap;
+                status.SetBounds(left, extraTop, Math.Max(1, bar.ClientSize.Width - left - gap), height);
+                bar.ResumeLayout(false);
+            };
+            return bar;
         }
 
         private static ConsoleCard Surface(Control child, Padding margin, Padding padding)
@@ -437,6 +489,7 @@ namespace TuichePacking
                 Outline = box == currentBox ? ConsoleUi.Blue : ConsoleUi.Line
             };
             var body = ConsoleUi.Table(1, 3 + parts.Length + (more ? 1 : 0));
+            body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             body.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
             body.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
             for (int i = 0; i < parts.Length + (more ? 1 : 0); i++)
@@ -444,10 +497,11 @@ namespace TuichePacking
             body.RowStyles.Add(new RowStyle(SizeType.Absolute, 31));
 
             var store = ConsoleUi.Label(box.Store, ConsoleUi.Ink, true);
-            var batch = ConsoleUi.Label("批次 " + box.DispatchNumber, ConsoleUi.Muted);
+            var batch = ConsoleUi.Label("批次号 " + box.DispatchNumber, ConsoleUi.Muted);
+            batch.Font = ConsoleUi.CompactFont;
             SetCardTooltip(store, box.Store);
             SetCardTooltip(batch, "配货批次 " + box.DispatchNumber + "  ·  " + box.Order);
-            body.Controls.Add(TaskLine(store, batch, 132), 0, 0);
+            body.Controls.Add(TaskLine(store, batch, 145), 0, 0);
 
             var quantityLabel = ConsoleUi.Label("规格 " + box.Items.Count + " 种", ConsoleUi.Muted);
             var boxBadge = new ConsoleBadge

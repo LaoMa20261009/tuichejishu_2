@@ -4,13 +4,13 @@ C# WinForms 上位机。操作员导入配货单后，按箱和商品规格登�
 
 ## Windows 运行与 Visual Studio 2012 开发
 
-- 双击 TuichePacking.exe 即可打开桌面窗口。需 .NET Framework 4.5 或兼容的更高 4.x 版本，Windows 10/11 通常已经包含相应运行时。
+- 双击下载包中的 TuichePacking-2.5.exe 即可打开桌面窗口。窗口标题显示版本号。需 .NET Framework 4.5 或兼容的更高 4.x 版本，Windows 10/11 通常已经包含相应运行时。
 - Visual Studio 2012 中打开仓库根目录的 TuichePacking.sln，选择「生成解决方案」或按 F5。项目使用传统 csproj、C# 5 和 .NET Framework 4.5。
 - Release 输出为 PackingConsole/bin/Release/TuichePacking.exe。ExcelDataReader 3.6.0 存在仓库中并嵌入 EXE，可离线编译，分发时只需 EXE。许可证在 PackingConsole/lib/ExcelDataReader-LICENSE.txt。
 
 ## 配货单与装箱
 
-1. 点击「导入配货单」选择 Excel（.xlsx 或 .xls）或 CSV 文件。可先使用 [附件 1 格式示例](examples/附件1格式示例.csv)。Excel 读取第一张表，CSV 支持 UTF-8 和 GB18030。
+1. 点击配货单任务列表标题右侧的「导入」，选择 Excel（.xlsx 或 .xls）或 CSV 文件。可先使用 [附件 1 格式示例](examples/附件1格式示例.csv)。Excel 读取第一张表，CSV 支持 UTF-8 和 GB18030。
 2. 首行须有「商品名称」「门店名称」「配货数量」「箱号」。可另加「订单编号」。四列格式的每个显式箱号开启独立箱任务，同门店的空白箱号续接上一箱。同一门店后续再次出现显式箱号 2，会生成另一箱。带订单编号时仍按订单、门店、箱号分组。
 3. 预览中，同一箱的多项规格共享一个纵向合并的箱号单元格，规格和数量仍逐行显示。确认导入后选择箱和规格，用「模拟存放」的数量、放入、取出登记。全部规格达到目标后点击「完成装箱」。用「待装箱」「已装箱」「全部」筛选箱任务，每组最多并排显示五个规格。
 4. 左下角按配货单统计总数和待装箱、已装箱数量。同一文件的全部箱子完成后才算一张已装配货单。早期版本没有存储来源的旧记录沿用配货批次或订单号汇总。
