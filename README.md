@@ -1,34 +1,20 @@
 # 螃蟹装箱计数系统
 
-在工位电脑上运行的浏览器式上位机。订单由操作员导入的配货单生成，装箱进度和变动流水保存在本地 SQLite。
+C# WinForms 上位机。操作员导入配货单后，按箱和商品规格登记放入、取出及称重。数量和流水保存在工位电脑上。
 
-## Windows 运行
+## Windows 运行与 Visual Studio 2012 开发
 
-双击 `TuichePacking.exe`，程序会打开默认浏览器的装箱工作台。适用于 64 位 Windows 10/11，无需另装 Python。操作时保留启动窗口，结束时在该窗口按 Ctrl+C。数据默认位于 `%LOCALAPPDATA%\TuichePacking\packing.sqlite3`，升级 EXE 时继续使用。串口称重请用 Chrome 或 Edge 打开启动窗口显示的地址。
+- 双击 TuichePacking.exe 即可打开桌面窗口。需 .NET Framework 4.5 或兼容的更高 4.x 版本，Windows 10/11 通常已经包含相应运行时。
+- Visual Studio 2012 中打开仓库根目录的 TuichePacking.sln，选择「生成解决方案」或按 F5。项目使用传统 csproj、C# 5 和 .NET Framework 4.5。
+- Release 输出为 PackingConsole/bin/Release/TuichePacking.exe。ExcelDataReader 3.6.0 存在仓库中并嵌入 EXE，可离线编译，分发时只需 EXE。许可证在 PackingConsole/lib/ExcelDataReader-LICENSE.txt。
 
-从源码构建该 EXE 可使用 Python 3.12、pip 和 Go 1.25 运行 `python windows/build.py`，输出在 `dist/TuichePacking.exe`。可在 Windows 命令行运行 `TuichePacking.exe --self-test` 检查内置运行时。
+## 配货单与装箱
 
-## 源码启动
-
-需要 Python 3.12。本机使用以下命令安装并启动。
-
-```sh
-python -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python -m flask --app app run --host 127.0.0.1 --port 8000
-```
-
-Windows 使用 `.venv\Scripts\python.exe` 执行后两条命令。浏览器访问 `http://127.0.0.1:8000/`。默认数据库为 `data/packing.sqlite3`，可通过 `PACKING_DB` 指定其他位置。开发服务供单工位或受控环境使用。
-
-## 配货与装箱
-
-1. 选择「导入配货单」，上传 Excel（.xlsx 或 .xls）或 CSV。可先使用 [附件 1 格式示例](examples/附件1格式示例.csv)。
-2. 确认预览中的箱数、规格和总数量后导入。首行必填列为商品名称、门店名称、配货数量和箱号，列顺序不限。订单编号为可选列。Excel 读取第一张表，带前导零的编号请保存为文本。
-3. 附件 1 的四列格式自动生成配货批次。每个显式箱号开启一箱，后续同门店的空白箱号续接这一箱。因此同一门店后续再次出现显式箱号 2，会产生独立任务。有订单编号的五列格式仍按订单编号、门店和箱号分组。同一箱内同名商品合并数量。重复导入同一批明细不会创建新任务。
-4. 选择箱和商品规格，输入变动只数并点击「放入」或「取出」。每种规格都达到目标数量后才能完成装箱，随后可在「已完成」查看记录。
+1. 点击「导入配货单」选择 Excel（.xlsx 或 .xls）或 CSV 文件。可先使用 [附件 1 格式示例](examples/附件1格式示例.csv)。Excel 读取第一张表，CSV 支持 UTF-8 和 GB18030。
+2. 首行须有「商品名称」「门店名称」「配货数量」「箱号」。可另加「订单编号」。四列格式的每个显式箱号开启独立箱任务，同门店的空白箱号续接上一箱。同一门店后续再次出现显式箱号 2，会生成另一箱。带订单编号时仍按订单、门店、箱号分组。
+3. 预览并确认后，选择箱任务和商品规格，输入本次变动只数，按「放入」或「取出」。全部规格都达到目标后点击「完成装箱」，勾选「显示已完成」即可查看留档。
+4. 数据保存在 %LOCALAPPDATA%\TuichePacking\packing-winforms.xml。上一版浏览器上位机的 SQLite 历史保留在原位置，本版从新的 WinForms 数据文件开始记录。
 
 ## 电子秤
 
-在连接设备的电脑上使用支持 Web Serial 的 Chrome 或 Edge。电子秤须通过串口连续发送以换行结束的十进制克数，例如 `153.2 g`。在「硬件配置」选择波特率和串口。选中箱任务后先去皮，再放入或取出某一规格，待秤重稳定后输入变动只数并点击「称重登记」。系统按重量变化方向登记放入或取出，并在流水保存重量差。去皮用于软件基准，登记成功后以最新登记读数为下一次基准。切换箱任务或手工调整后请重新去皮。
-
-电子秤的实际型号、串口帧和工业相机协议需要现场联调。当前版本由操作员确认件数。
+选择「连接电子秤」，配置串口和波特率。支持 8N1、逐行发送十进制克数的电子秤，例如 153.2 g。选择箱后先点「去皮」，等重量稳定，输入本次变动只数并点「称重登记」。重量变化的方向决定放入或取出，流水会记录重量差。切换箱或手工调整后需重新去皮。使用其他串口协议的型号需要适配。

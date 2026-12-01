@@ -3,3 +3,9 @@ __pycache__/
 data/
 
 dist/
+
+[Bb]in/
+[Oo]bj/
+.vs/
+*.suo
+*.user
