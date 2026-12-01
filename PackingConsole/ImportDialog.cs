@@ -1,6 +1,8 @@
 using System;
 using System.Drawing;
 using System.IO;
+using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Windows.Forms;
 
@@ -8,21 +10,31 @@ namespace TuichePacking
 {
     internal sealed class ImportDialog : Form
     {
-        private readonly DataGridView preview = ConsoleUi.Grid(new BoxPreviewGrid(), "订单编号 / 配货批次", "商品名称", "门店名称", "配货数量", "箱号");
+        private readonly DataGridView preview = ConsoleUi.Grid(new BoxPreviewGrid(), "配货单号", "商品名称", "门店名称", "配货数量", "箱号");
+        private readonly DataGridView specs = ConsoleUi.Grid("公母", "几两", "最小克重", "最大克重", "绳色");
+        private readonly TextBox totals = new TextBox
+        {
+            Dock = DockStyle.Fill, ReadOnly = true, Multiline = true, ScrollBars = ScrollBars.Vertical,
+            BorderStyle = BorderStyle.None, BackColor = ConsoleUi.Tint, ForeColor = ConsoleUi.Ink
+        };
+        private readonly Func<string> allocateNumber;
         private readonly Label feedback = ConsoleUi.Label("等待选择配货单");
         private readonly Button confirm = ConsoleUi.Button("确定导入");
         private readonly Button drop = ConsoleUi.Button("点击选择或拖入配货单文件\n.xlsx / .xls / .csv　·　最大 20 MB");
 
         internal DispatchImport Batch { get; private set; }
 
-        internal ImportDialog()
+        internal ImportDialog() : this(() => DateTime.Now.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture)) { }
+
+        internal ImportDialog(Func<string> allocateNumber)
         {
+            this.allocateNumber = allocateNumber;
             SuspendLayout();
             ConsoleUi.ConfigureForm(this);
             Text = "导入配货单文件";
             StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(850, 510);
-            MinimumSize = new Size(690, 445);
+            ClientSize = new Size(1180, 610);
+            MinimumSize = new Size(850, 480);
             ShowInTaskbar = false;
             var form = ConsoleUi.Table(1, 6);
             form.Padding = new Padding(14);
@@ -58,19 +70,50 @@ namespace TuichePacking
             help.Padding = new Padding(10, 0, 10, 0);
             form.Controls.Add(help, 0, 2);
             form.Controls.Add(feedback, 0, 3);
+            preview.Columns[0].MinimumWidth = 126;
             preview.Columns[1].FillWeight = 230;
             preview.Columns[2].FillWeight = 145;
             preview.RowTemplate.Height = 31;
-            form.Controls.Add(preview, 0, 4);
+            var panels = ConsoleUi.Table(2, 1);
+            panels.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 35));
+            panels.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 65));
+            var rules = ConsoleUi.Table(1, 2);
+            rules.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+            rules.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            rules.Controls.Add(ConsoleUi.Label("绳色规格配置 · 双击单元格可编辑", ConsoleUi.Blue, true), 0, 0);
+            specs.ReadOnly = false;
+            specs.EditMode = DataGridViewEditMode.EditOnKeystrokeOrF2;
+            specs.RowTemplate.Height = 31;
+            rules.Controls.Add(specs, 0, 1);
+            panels.Controls.Add(rules, 0, 0);
+            panels.Controls.Add(preview, 1, 0);
+            form.Controls.Add(panels, 0, 4);
 
             var cancel = ConsoleUi.Button("取消");
             cancel.DialogResult = DialogResult.Cancel;
             ConsoleUi.Accent(confirm, ConsoleUi.Blue);
-            confirm.DialogResult = DialogResult.OK;
+            confirm.Click += delegate
+            {
+                try
+                {
+                    ApplySpecs();
+                    DialogResult = DialogResult.OK;
+                }
+                catch (InvalidOperationException error)
+                {
+                    feedback.ForeColor = ConsoleUi.Red;
+                    feedback.Text = error.Message;
+                }
+            };
             confirm.Enabled = false;
             var actions = ConsoleUi.Flow(confirm, cancel);
             actions.FlowDirection = FlowDirection.RightToLeft;
-            form.Controls.Add(actions, 0, 5);
+            var footer = ConsoleUi.Table(2, 1);
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 225));
+            footer.Controls.Add(totals, 0, 0);
+            footer.Controls.Add(actions, 1, 0);
+            form.Controls.Add(footer, 0, 5);
             AcceptButton = confirm;
             CancelButton = cancel;
             Controls.Add(form);
@@ -83,18 +126,23 @@ namespace TuichePacking
             confirm.Enabled = false;
             Batch = null;
             preview.Rows.Clear();
+            specs.Rows.Clear();
+            totals.Text = "";
             try
             {
                 var batch = DispatchImport.Read(path);
+                batch.Number = allocateNumber();
                 var rows = batch.Boxes.SelectMany(box => box.Items.Select(item => new
                 {
                     Box = box, Item = item
                 })).Take(101).ToArray();
                 foreach (var row in rows.Take(100))
                 {
-                    var index = preview.Rows.Add(row.Box.Order, row.Item.Product, row.Box.Store, row.Item.Target, row.Box.Label);
+                    var index = preview.Rows.Add(batch.Number, row.Item.Product, row.Box.Store, row.Item.Target, row.Box.Label);
                     preview.Rows[index].Tag = row.Box;
                 }
+                LoadSpecs(batch);
+                totals.Text = PackingState.BoxTotals(batch.Boxes);
                 Batch = batch;
                 feedback.ForeColor = ConsoleUi.Green;
                 feedback.Text = String.Format("✓ 已通过格式校验　{0}　{1} 箱 / {2} 只{3}",
@@ -107,6 +155,75 @@ namespace TuichePacking
                 feedback.ForeColor = ConsoleUi.Red;
                 feedback.Text = "无法导入：" + error.Message;
             }
+        }
+
+        private void LoadSpecs(DispatchImport batch)
+        {
+            var entries = batch.Boxes.SelectMany(box => box.Items).Select(item => new { Item = item, Spec = item.Spec });
+            var groups = entries.GroupBy(entry => new
+            {
+                entry.Spec.Sex, entry.Spec.Liang, entry.Spec.Minimum, entry.Spec.Maximum, entry.Spec.Rope,
+                Product = entry.Spec.Liang.HasValue || entry.Spec.HasRange ? "" : entry.Item.Product
+            });
+            foreach (var group in groups)
+            {
+                var key = group.Key;
+                var index = specs.Rows.Add(key.Sex, key.Liang, key.Minimum > 0 ? (decimal?)key.Minimum : null,
+                    key.Maximum > 0 ? (decimal?)key.Maximum : null, key.Rope);
+                specs.Rows[index].Tag = group.Select(entry => entry.Item).ToArray();
+                string products = String.Join("、", group.Select(entry => entry.Item.Product).Distinct());
+                foreach (DataGridViewCell cell in specs.Rows[index].Cells)
+                    cell.ToolTipText = products;
+            }
+        }
+
+        private void ApplySpecs()
+        {
+            if (!specs.EndEdit())
+                throw new InvalidOperationException("请先完成规格编辑。");
+            var edited = new List<KeyValuePair<PackingItem[], ProductSpec>>();
+            foreach (DataGridViewRow row in specs.Rows)
+            {
+                string sex = CellText(row, 0), rope = CellText(row, 4);
+                if (sex == "公") sex = "公蟹";
+                if (sex == "母") sex = "母蟹";
+                var liang = Number(row, 1);
+                var min = Number(row, 2);
+                var max = Number(row, 3);
+                if (sex != "" && sex != "公蟹" && sex != "母蟹")
+                    throw new InvalidOperationException("公母列可填写公蟹或母蟹。");
+                if (liang.HasValue && liang.Value <= 0)
+                    throw new InvalidOperationException("几两须为正数。");
+                var specification = new ProductSpec { Sex = sex, Rope = rope, Liang = liang,
+                    Minimum = min ?? 0, Maximum = max ?? 0 };
+                if ((min.HasValue || max.HasValue) && !specification.HasRange)
+                    throw new InvalidOperationException("请填写有效的最小、最大克重，最大值不得小于最小值。");
+                edited.Add(new KeyValuePair<PackingItem[], ProductSpec>((PackingItem[])row.Tag, specification));
+            }
+            foreach (var group in edited)
+                foreach (var item in group.Key)
+                    item.ConfiguredSpec = new ProductSpec
+                    {
+                        Sex = group.Value.Sex, Liang = group.Value.Liang, Rope = group.Value.Rope,
+                        Minimum = group.Value.Minimum, Maximum = group.Value.Maximum
+                    };
+        }
+
+        private static string CellText(DataGridViewRow row, int column)
+        {
+            return Convert.ToString(row.Cells[column].Value, CultureInfo.CurrentCulture).Trim();
+        }
+
+        private static decimal? Number(DataGridViewRow row, int column)
+        {
+            var value = CellText(row, column);
+            if (value.Length == 0)
+                return null;
+            decimal number;
+            if (!Decimal.TryParse(value, NumberStyles.AllowDecimalPoint, CultureInfo.CurrentCulture, out number)
+                && !Decimal.TryParse(value, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out number))
+                throw new InvalidOperationException("第 " + (row.Index + 1) + " 条规格的数值格式无效。");
+            return number;
         }
     }
     internal sealed class BoxPreviewGrid : ConsoleGrid

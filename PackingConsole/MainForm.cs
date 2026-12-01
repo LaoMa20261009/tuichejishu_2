@@ -32,6 +32,8 @@ namespace TuichePacking
         private readonly Label specsHelp = ConsoleUi.Label("", ConsoleUi.Muted);
         private readonly Label ledgerTitle = ConsoleUi.Label("", ConsoleUi.Green, true);
         private readonly Label totals = ConsoleUi.Label("");
+        private readonly TextBox boxTotals = new TextBox { Dock = DockStyle.Bottom, Height = 48, Multiline = true,
+            ScrollBars = ScrollBars.Vertical, ReadOnly = true, BackColor = ConsoleUi.Tint, BorderStyle = BorderStyle.None };
         private readonly Label progressTitle = ConsoleUi.Label("", ConsoleUi.Ink, true);
         private readonly Label progressLabel = ConsoleUi.Label("", ConsoleUi.Blue, true);
         private readonly Label status = ConsoleUi.Label("", ConsoleUi.Muted);
@@ -40,12 +42,13 @@ namespace TuichePacking
         private readonly DeviceTag cameraTwo = new DeviceTag("工业相机 2");
         private readonly Label sampleRate = ConsoleUi.Label("", ConsoleUi.Muted);
         private readonly Label stableStatus = ConsoleUi.Label("", ConsoleUi.Muted);
-        private readonly Label weight = ConsoleUi.Label("— g", ConsoleUi.Blue, true);
+        private readonly Label weight = new FittedReadout { Text = "— 克" };
         private readonly ConsoleProgress progress = new ConsoleProgress();
         private readonly NumericUpDown quantity = new NumericUpDown { Minimum = 1, Maximum = 999999, Value = 1, Width = 70 };
         private readonly Button add = ConsoleUi.Button("放入");
         private readonly Button remove = ConsoleUi.Button("取出");
-        private readonly Button capture = ConsoleUi.Button("称重登记");
+        private readonly Button clearLedger = ConsoleUi.Button("清空装箱流水");
+        private readonly Random simulatedWeights = new Random();
         private readonly Button finish = ConsoleUi.Button("完成装箱");
         private readonly Button tare = ConsoleUi.Button("去皮");
         private readonly Timer sampler = new Timer();
@@ -71,7 +74,7 @@ namespace TuichePacking
         internal MainForm(PackingState state)
         {
             this.state = state;
-            Text = "螃蟹装箱计数系统 2.7";
+            Text = "螃蟹装箱计数系统 2.8";
             SuspendLayout();
             ConsoleUi.ConfigureForm(this);
             StartPosition = FormStartPosition.CenterScreen;
@@ -101,9 +104,9 @@ namespace TuichePacking
             previousSpecs.Click += delegate { ShowSpecPage(specPage - 1); };
             nextSpecs.Click += delegate { ShowSpecPage(specPage + 1); };
             tasks.SizeChanged += delegate { SizeTaskCards(); };
-            add.Click += delegate { Guard(delegate { Record(1, false); }); };
-            remove.Click += delegate { Guard(delegate { Record(-1, false); }); };
-            capture.Click += delegate { Guard(delegate { Record(0, true); }); };
+            add.Click += delegate { Guard(delegate { Record(1); }); };
+            remove.Click += delegate { Guard(delegate { Record(-1); }); };
+            clearLedger.Click += delegate { Guard(ClearLedger); };
             finish.Click += delegate { Guard(Finish); };
             tare.Click += delegate { Guard(Tare); };
             sampler.Tick += delegate { PollScale(); };
@@ -173,7 +176,7 @@ namespace TuichePacking
         {
             var layout = ConsoleUi.Table(5, 1);
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            foreach (var width in new[] { 103, 98, 139, 95 })
+            foreach (var width in new[] { 103, 98, 212, 95 })
                 layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, width));
             sampleRate.Padding = new Padding(10, 0, 0, 0);
             layout.Controls.Add(sampleRate, 0, 0);
@@ -235,6 +238,7 @@ namespace TuichePacking
             totals.BackColor = ConsoleUi.Tint;
             totals.Padding = new Padding(8, 0, 0, 0);
             body.Controls.Add(tasks);
+            body.Controls.Add(boxTotals);
             body.Controls.Add(totals);
             body.Controls.Add(tabs);
             body.Controls.Add(heading);
@@ -282,7 +286,7 @@ namespace TuichePacking
             ledgerTitle.Margin = Padding.Empty;
             layout.Controls.Add(ledgerTitle, 0, 2);
             ledger.Margin = Padding.Empty;
-            ledger.RowTemplate.Height = 86;
+            ledger.RowTemplate.Height = 38;
             ledger.ColumnHeadersHeight = 66;
             ledger.ScrollBars = ScrollBars.Vertical;
             ledger.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleLeft;
@@ -290,22 +294,27 @@ namespace TuichePacking
             ledger.DefaultCellStyle.Padding = ledger.ColumnHeadersDefaultCellStyle.Padding = new Padding(9, 0, 3, 0);
             layout.Controls.Add(ledger, 0, 3);
 
-            var footer = ConsoleUi.Table(3, 1);
+            var footer = ConsoleUi.Table(4, 1);
             footer.BackColor = ConsoleUi.Tint;
             footer.Padding = new Padding(8, 3, 8, 3);
-            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 41));
-            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 59));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 129));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 36));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 64));
             footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 127));
-            footer.Controls.Add(progressTitle, 0, 0);
+            clearLedger.Width = 122;
+            clearLedger.Anchor = AnchorStyles.Left;
+            clearLedger.ForeColor = ConsoleUi.Red;
+            footer.Controls.Add(clearLedger, 0, 0);
+            footer.Controls.Add(progressTitle, 1, 0);
             var meter = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 0, 10, 7) };
             meter.Controls.Add(progressLabel);
             meter.Controls.Add(progress);
-            footer.Controls.Add(meter, 1, 0);
+            footer.Controls.Add(meter, 2, 0);
             finish.Anchor = AnchorStyles.None;
             finish.Width = 114;
             finish.Height = 37;
             ConsoleUi.Accent(finish, ConsoleUi.Green);
-            footer.Controls.Add(finish, 2, 0);
+            footer.Controls.Add(finish, 3, 0);
             footer.Dock = DockStyle.Bottom;
             footer.Height = 57;
             var body = new ConsoleCard { Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = new Padding(1) };
@@ -324,12 +333,12 @@ namespace TuichePacking
             quantity.AccessibleName = "模拟数量";
             ConsoleUi.Accent(add, ConsoleUi.Blue);
             status.MouseEnter += delegate { tips.SetToolTip(status, status.Text); };
-            bar.Controls.AddRange(new Control[] { label, quantity, add, remove, capture, status });
+            bar.Controls.AddRange(new Control[] { label, quantity, add, remove, status });
             bar.Layout += delegate
             {
                 int gap = LayoutPixels(6);
                 int row = LayoutPixels(44);
-                bool compact = bar.ClientSize.Width < LayoutPixels(400);
+                bool compact = bar.ClientSize.Width < LayoutPixels(328);
                 int firstWidth = bar.ClientSize.Width - 5 * gap;
                 bar.SuspendLayout();
                 bar.Height = compact ? 2 * row : row;
@@ -354,8 +363,6 @@ namespace TuichePacking
                 remove.SetBounds(left, gap, buttonWidth, height);
                 int extraTop = compact ? row + gap : gap;
                 left = compact ? gap : remove.Right + gap;
-                capture.SetBounds(left, extraTop, LayoutPixels(83), height);
-                left = capture.Right + gap;
                 status.SetBounds(left, extraTop, Math.Max(1, bar.ClientSize.Width - left - gap), height);
                 bar.ResumeLayout(false);
             };
@@ -483,7 +490,7 @@ namespace TuichePacking
             var card = new ConsoleCard
             {
                 Padding = new Padding(10, 6, 10, 6), Margin = new Padding(0, 0, 0, 8),
-                Height = 106 + 26 * (parts.Length + (more ? 1 : 0)),
+                Height = 117 + 26 * (parts.Length + (more ? 1 : 0)),
                 Outline = box == currentBox ? ConsoleUi.Blue : ConsoleUi.Line
             };
             var body = ConsoleUi.Table(1, 3 + parts.Length + (more ? 1 : 0));
@@ -495,11 +502,11 @@ namespace TuichePacking
             body.RowStyles.Add(new RowStyle(SizeType.Absolute, 31));
 
             var store = ConsoleUi.Label(box.Store, ConsoleUi.Ink, true);
-            var batch = ConsoleUi.Label("批次号 " + box.DispatchNumber, ConsoleUi.Muted);
-            batch.Font = ConsoleUi.CompactFont;
+            var batch = new FittedReadout { Text = "配货单号 " + box.DispatchNumber, Font = ConsoleUi.BodyFont,
+                ForeColor = ConsoleUi.Muted, Dock = DockStyle.Fill };
             SetCardTooltip(store, box.Store);
-            SetCardTooltip(batch, "配货批次 " + box.DispatchNumber + "  ·  " + box.Order);
-            body.Controls.Add(TaskLine(store, batch, 145), 0, 0);
+            SetCardTooltip(batch, "配货单号 " + box.DispatchNumber);
+            body.Controls.Add(TaskLine(store, batch, 153), 0, 0);
 
             var quantityLabel = ConsoleUi.Label("规格 " + box.Items.Count + " 种", ConsoleUi.Muted);
             var boxBadge = new ConsoleBadge
@@ -513,7 +520,7 @@ namespace TuichePacking
             int row = 2;
             foreach (var item in parts)
             {
-                var spec = ProductSpec.From(item.Product);
+                var spec = item.Spec;
                 var descriptor = ConsoleUi.Label((spec.Rope.Length == 0 ? "未标绳色" : spec.Rope) + " · " + spec.Details, SpecColor(spec));
                 SetCardTooltip(descriptor, item.Product);
                 body.Controls.Add(TaskLine(descriptor, ConsoleUi.Label(item.Target + " 只", ConsoleUi.Ink, true), 60), 0, row++);
@@ -588,7 +595,9 @@ namespace TuichePacking
             foreach (var card in specCards.Values)
                 card.UpdateContent();
             batchTitle.Text = currentBox == null ? "▤  配货单号　—"
-                : (currentBox.Order.StartsWith("配货批次 ", StringComparison.Ordinal) ? "▤  " : "▤  配货单号  ") + currentBox.Order;
+                : "▤  配货单号 " + currentBox.DispatchNumber;
+            boxTotals.Text = "箱号汇总  " + PackingState.BoxTotals(state.Boxes.Where(box =>
+                currentBox == null || box.DispatchNumber == currentBox.DispatchNumber));
             int count = currentBox == null ? 0 : currentBox.Items.Count;
             previousSpecs.Visible = nextSpecs.Visible = count > SpecsPerPage;
             previousSpecs.Enabled = specPage > 0;
@@ -601,7 +610,7 @@ namespace TuichePacking
 
         private ConsoleCard SpecCard(PackingItem item)
         {
-            var spec = ProductSpec.From(item.Product);
+            var spec = item.Spec;
             var color = SpecColor(spec);
             var card = new ConsoleCard
             {
@@ -689,7 +698,7 @@ namespace TuichePacking
             currentBox = box;
             currentItem = item;
             specPage = item == null ? 0 : Math.Max(0, box.Items.IndexOf(item)) / SpecsPerPage;
-            currentSpec = item == null ? null : ProductSpec.From(item.Product);
+            currentSpec = item == null ? null : item.Spec;
         }
 
         private void RenderLedger()
@@ -706,6 +715,7 @@ namespace TuichePacking
             progressTitle.Text = currentBox == null ? "▣  当前配货作业进度" : "▣  箱号 " + currentBox.Label + "  当前配货作业进度";
             progressLabel.Text = String.Format("当前整箱总进度  {0} / {1} 只       完成率 {2}", actual, target, Percent(actual, target));
             finish.Enabled = active && target > 0 && actual == target;
+            clearLedger.Enabled = currentBox != null && (currentBox.Completed.HasValue || currentBox.Items.Any(item => item.Ledger.Count > 0));
             ShowScale();
         }
 
@@ -752,13 +762,13 @@ namespace TuichePacking
             object[] values = { index, entry.Time.ToLocalTime().ToString("HH:mm:ss"),
                 entry.Delta > 0 ? "+ 放入装箱" : "− 取出螃蟹", entry.Delta.ToString("+0;-0") + " 只",
                 entry.Grams.HasValue ? entry.Grams.Value.ToString("+0.0#;-0.0#") + " g" : "—",
-                entry.Grams.HasValue ? runningWeight.ToString("0.0#") + " g" : "—" };
+                entry.Grams.HasValue ? (entry.CumulativeGrams ?? runningWeight).ToString("0.0#") + " g" : "—" };
             if (prepend)
                 ledger.Rows.Insert(0, values);
             else
                 ledger.Rows.Add(values);
             var row = ledger.Rows[prepend ? 0 : ledger.Rows.Count - 1];
-            row.Cells[5].ToolTipText = "累计重量是该规格称重记录的净重总和。手工件数不计入重量。";
+            row.Cells[5].ToolTipText = "模拟记录按该规格克重范围生成。历史无重量的记录保持原样。";
             row.Cells[2].Style.ForeColor = row.Cells[3].Style.ForeColor = entry.Delta < 0 ? ConsoleUi.Red : ConsoleUi.Green;
             if (entry.Delta < 0)
                 row.DefaultCellStyle.BackColor = ConsoleUi.Rose;
@@ -771,7 +781,7 @@ namespace TuichePacking
 
         private void Import()
         {
-            using (var dialog = new ImportDialog())
+            using (var dialog = new ImportDialog(state.NextNumber))
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK || dialog.Batch == null)
                     return;
@@ -787,24 +797,29 @@ namespace TuichePacking
             }
         }
 
-        private void Record(int direction, bool useScale)
+        private void Record(int direction)
         {
             if (currentItem == null || currentBox.Completed.HasValue)
                 return;
-            decimal? grams = null;
-            if (useScale)
-            {
-                if (!scale.Stable || !baseline.HasValue)
-                    throw new InvalidOperationException("请先去皮，并在重量稳定后登记。");
-                grams = Math.Round(scale.Value - baseline.Value, 2);
-                if (Math.Abs(grams.Value) <= scale.Tolerance)
-                    throw new InvalidOperationException("未检测到有效重量变化。");
-                direction = Math.Sign(grams.Value);
-            }
-            state.Count(currentBox, currentItem, (int)quantity.Value * direction, grams);
-            baseline = useScale ? (decimal?)scale.Value : null;
+            state.Simulate(currentBox, currentItem, (int)quantity.Value * direction, simulatedWeights);
             status.Text = "";
             RefreshCounts();
+        }
+
+        private void ClearLedger()
+        {
+            var box = currentBox;
+            if (box == null)
+                return;
+            if (MessageBox.Show(this, "清空箱号 " + box.Number + " 中全部规格的流水和装箱数量，并重新开始装箱？",
+                "清空装箱流水", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                return;
+            state.ClearBox(box);
+            taskFilter = TaskFilter.Pending;
+            Choose(box, currentItem);
+            baseline = null;
+            status.Text = "流水已清空，可以重新装箱。";
+            Render();
         }
 
         private void RefreshCounts()
@@ -828,6 +843,7 @@ namespace TuichePacking
                 choice => port != null && port.IsOpen && settings.SameScale(choice) ? port : null,
                 () => port == null ? "" : port.PortName, Tare, scale.Stable))
             {
+                dialog.SharedWeight = grams => grams - (baseline ?? 0);
                 var area = Screen.FromControl(this).WorkingArea;
                 dialog.Location = new Point(Math.Max(area.Left, Math.Min(Right - dialog.Width - 12, area.Right - dialog.Width)),
                     Math.Max(area.Top, Math.Min(Top + 79, area.Bottom - dialog.Height)));
@@ -928,7 +944,7 @@ namespace TuichePacking
                 status.Text = "等待重量稳定后去皮。";
                 return;
             }
-            baseline = scale.Value;
+            baseline = (scale.Reported == null ? null : scale.Reported.Grams) ?? scale.Value;
             status.Text = "已执行软件去皮。";
             ShowScale();
         }
@@ -966,13 +982,14 @@ namespace TuichePacking
                 live ? "● 在线" : port == null ? "未连接" : "等待", live);
             sampleRate.Text = port == null ? "" : live && scale.Reported != null
                 ? scale.Reported.FormatName + (scale.HasWeight ? "" : "  ·  " + scale.Reported.Fault)
-                : port.ReceivedBytes == 0 ? port.PortName + " 已打开，等待秤返回数据"
+                : port.UsesSdk ? port.PortName + (port.OpeningSdk ? " 正在通过顶尖 SDK 连接" : " 已由顶尖 SDK 打开，等待称重数据")
+                    : port.ReceivedBytes == 0 ? port.PortName + " 已打开，等待秤返回数据"
                     : port.PortName + " 已收 " + port.ReceivedBytes + " 字节，等待有效称重帧";
             stableStatus.Text = scale.Stable ? "● 称重稳定" : scale.HasWeight ? "○ 重量波动" : live ? "○ 秤状态异常" : "○ 无数据";
             stableStatus.ForeColor = scale.Stable ? ConsoleUi.Green : live && !scale.HasWeight ? ConsoleUi.Red : ConsoleUi.Muted;
-            weight.Text = scale.HasWeight ? (scale.Value - (baseline ?? 0)).ToString("0.0#", CultureInfo.CurrentCulture) + " g" : "— g";
+            var grams = (scale.Reported == null ? null : scale.Reported.Grams) ?? scale.Value;
+            weight.Text = scale.HasWeight ? ScaleSample.FormatGrams(grams - (baseline ?? 0)) : "— 克";
             tare.Enabled = scale.Stable;
-            capture.Enabled = add.Enabled && scale.Stable && baseline.HasValue;
         }
 
         private void Disconnect()

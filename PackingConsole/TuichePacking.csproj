@@ -7,6 +7,7 @@
     <RootNamespace>TuichePacking</RootNamespace>
     <AssemblyName>TuichePacking</AssemblyName>
     <TargetFrameworkVersion>v4.5</TargetFrameworkVersion>
+    <PlatformTarget>x86</PlatformTarget>
     <LangVersion>5</LangVersion>
     <CodePage>65001</CodePage>
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -42,6 +43,7 @@
     <Compile Include="ConsoleUi.cs" />
     <Compile Include="ScaleReading.cs" />
     <Compile Include="ScaleConnection.cs" />
+    <Compile Include="Os2Sdk.cs" />
     <Compile Include="ImportDialog.cs" />
     <Compile Include="DeviceDialog.cs" />
     <Compile Include="DeviceDiscovery.cs" />

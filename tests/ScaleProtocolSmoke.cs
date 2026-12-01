@@ -4,7 +4,7 @@ using System.Linq;
 using System.Text;
 using TuichePacking;
 
-// Compile with PackingConsole/ScaleConnection.cs and PackingConsole/ScaleReading.cs.
+// Compile with PackingConsole/ScaleConnection.cs, PackingConsole/ScaleReading.cs and PackingConsole/Os2Sdk.cs.
 internal static class ScaleProtocolSmoke
 {
     private static void Check(bool condition, string scenario)
@@ -88,6 +88,14 @@ internal static class ScaleProtocolSmoke
         Check(digitOnly.Next(start.AddMilliseconds(350), none, false).SequenceEqual(Hex("ab00000000800200000000002d")),
             "DigitOpBox mode reads immediately with its own command");
 
-        Console.WriteLine("OS2 CAS and DigitOpBox parsing, weight conversion, status, text compatibility and read-only polling passed.");
+        var sdkCas = Os2Sdk.FromCas("S", "+", "3.45", "kg");
+        Check(sdkCas.Stable == true && sdkCas.Grams == 3450 && ScaleSample.FormatGrams(sdkCas.Grams.Value) == "3450 克",
+            "SDK CAS kilograms shown as whole grams");
+        Check(Os2Sdk.FromCas("U", "-", "3.45", "g").Grams == -3.45m, "SDK CAS sign and grams");
+        Check(!Os2Sdk.FromCas("F", "", "", "").Grams.HasValue, "SDK CAS fault");
+        Check(Os2Sdk.FromSensor(2.45, 1, 1).Grams == 2450, "SDK DigitOpBox kilograms");
+        Check(!Os2Sdk.FromSensor(2.45, 1, 3).Grams.HasValue, "SDK DigitOpBox fault");
+
+        Console.WriteLine("OS2 serial frames, SDK sample conversion and read-only polling passed.");
     }
 }

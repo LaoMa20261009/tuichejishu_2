@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Globalization;
 using System.Linq;
 using System.Xml;
 using System.Xml.Serialization;
@@ -12,12 +13,26 @@ namespace TuichePacking
         public DateTime Time { get; set; }
         public int Delta { get; set; }
         public decimal? Grams { get; set; }
+        public decimal[] SimulatedUnits { get; set; }
+        public decimal? CumulativeGrams { get; set; }
     }
 
     public sealed class PackingItem
     {
         public string Product { get; set; }
         public int Target { get; set; }
+        public ProductSpec ConfiguredSpec { get; set; }
+
+        internal ProductSpec Spec
+        {
+            get
+            {
+                if (ConfiguredSpec == null)
+                    return ProductSpec.From(Product);
+                ConfiguredSpec.Fallback = Product;
+                return ConfiguredSpec;
+            }
+        }
         public List<CountEntry> Ledger { get; set; }
 
         public PackingItem() { Ledger = new List<CountEntry>(); }
@@ -28,6 +43,7 @@ namespace TuichePacking
     {
         public string Order { get; set; }
         public string DispatchDigest { get; set; }
+        public string SavedDispatchNumber { get; set; }
         public string Store { get; set; }
         public string Number { get; set; }
         public int Occurrence { get; set; }
@@ -42,6 +58,8 @@ namespace TuichePacking
         {
             get
             {
+                if (!String.IsNullOrEmpty(SavedDispatchNumber))
+                    return SavedDispatchNumber;
                 const string prefix = "配货批次 ";
                 if (!String.IsNullOrEmpty(DispatchDigest))
                     return DispatchDigest.Substring(0, Math.Min(12, DispatchDigest.Length));
@@ -50,7 +68,7 @@ namespace TuichePacking
         }
         public string Label
         {
-            get { return Occurrence <= 1 ? Number : String.Format("{0}（第 {1} 箱）", Number, Occurrence); }
+            get { return Number; }
         }
     }
 
@@ -105,6 +123,22 @@ namespace TuichePacking
                 return new PackingState(path, (PackingData)Serializer.Deserialize(reader));
         }
 
+        internal string NextNumber()
+        {
+            var stamp = DateTime.Now.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture);
+            var numbers = new HashSet<string>(data.Boxes.Select(box => box.DispatchNumber));
+            string candidate = stamp;
+            for (int suffix = 2; numbers.Contains(candidate); suffix++)
+                candidate = stamp + "-" + suffix.ToString("00", CultureInfo.InvariantCulture);
+            return candidate;
+        }
+
+        internal static string BoxTotals(IEnumerable<PackingBox> boxes)
+        {
+            return String.Join("    ", boxes.GroupBy(box => box.Number).Select(group =>
+                String.Format("箱号 {0}：{1} 箱 / {2} 只", group.Key, group.Count(), group.Sum(box => box.Target))));
+        }
+
         public bool Import(DispatchImport import)
         {
             if (data.Imports.Contains(import.Digest))
@@ -113,8 +147,12 @@ namespace TuichePacking
             foreach (var box in import.Boxes)
                 if (!existing.Add(Key(box)))
                     throw new InvalidOperationException("配货单与已有箱任务重复：箱号 " + box.Label);
+            var number = import.Number ?? NextNumber();
             foreach (var box in import.Boxes)
+            {
                 box.DispatchDigest = import.Digest;
+                box.SavedDispatchNumber = number;
+            }
             data.Boxes.AddRange(import.Boxes);
             data.Imports.Add(import.Digest);
             SaveOrUndo(delegate
@@ -132,14 +170,94 @@ namespace TuichePacking
 
         public void Count(PackingBox box, PackingItem item, int delta, decimal? grams)
         {
+            Record(box, item, new CountEntry { Time = DateTime.UtcNow, Delta = delta, Grams = grams });
+        }
+
+        internal void Simulate(PackingBox box, PackingItem item, int delta, Random generator)
+        {
+            ValidateCount(box, item, delta);
+            var spec = item.Spec;
+            if (!spec.HasRange)
+                throw new InvalidOperationException("当前规格缺少克重范围。请在导入预览左侧填写。");
+            var entry = new CountEntry { Time = DateTime.UtcNow, Delta = delta };
+            decimal difference = 0;
+            if (delta > 0)
+            {
+                entry.SimulatedUnits = new decimal[delta];
+                for (int i = 0; i < delta; i++)
+                {
+                    entry.SimulatedUnits[i] = Sample(spec, generator);
+                    difference += entry.SimulatedUnits[i];
+                }
+            }
+            else
+            {
+                int skipped = 0;
+                int needed = -delta;
+                // Remove the most recently placed simulated units first.
+                foreach (var previous in item.Ledger.AsEnumerable().Reverse())
+                {
+                    if (previous.Delta < 0)
+                    {
+                        skipped -= previous.Delta;
+                        continue;
+                    }
+                    int available = previous.Delta - skipped;
+                    skipped = Math.Max(0, -available);
+                    int take = Math.Min(needed, Math.Max(0, available));
+                    for (int i = 0; i < take; i++)
+                        difference -= previous.SimulatedUnits != null
+                            ? previous.SimulatedUnits[available - i - 1]
+                            : previous.Grams.HasValue ? previous.Grams.Value / previous.Delta : Sample(spec, generator);
+                    needed -= take;
+                    if (needed == 0)
+                        break;
+                }
+            }
+            entry.Grams = difference;
+            var previousTotal = item.Ledger.LastOrDefault();
+            entry.CumulativeGrams = item.Actual + delta == 0 ? 0
+                : Math.Max(0, (previousTotal == null ? 0 : previousTotal.CumulativeGrams
+                    ?? item.Ledger.Sum(row => row.Grams ?? 0)) + difference);
+            Record(box, item, entry);
+        }
+
+        private static decimal Sample(ProductSpec spec, Random generator)
+        {
+            var value = spec.Minimum + (spec.Maximum - spec.Minimum) * (decimal)generator.NextDouble();
+            return Math.Max(spec.Minimum, Math.Min(spec.Maximum, Math.Round(value, 2)));
+        }
+
+        private static void ValidateCount(PackingBox box, PackingItem item, int delta)
+        {
             if (box.Completed.HasValue || !box.Items.Contains(item))
                 throw new InvalidOperationException("当前规格无法登记。");
             if (delta == 0 || (long)item.Actual + delta < 0 || (long)item.Actual + delta > item.Target)
                 throw new InvalidOperationException("登记后的数量须介于零和规格目标之间。");
-            if (grams.HasValue && Math.Sign(grams.Value) != Math.Sign(delta))
+        }
+
+        private void Record(PackingBox box, PackingItem item, CountEntry entry)
+        {
+            ValidateCount(box, item, entry.Delta);
+            if (entry.Grams.HasValue && Math.Sign(entry.Grams.Value) != Math.Sign(entry.Delta))
                 throw new InvalidOperationException("重量变化与操作方向不一致。");
-            item.Ledger.Add(new CountEntry { Time = DateTime.UtcNow, Delta = delta, Grams = grams });
+            item.Ledger.Add(entry);
             SaveOrUndo(delegate { item.Ledger.RemoveAt(item.Ledger.Count - 1); });
+        }
+
+        internal void ClearBox(PackingBox box)
+        {
+            var completed = box.Completed;
+            var previous = box.Items.Select(item => item.Ledger).ToArray();
+            box.Completed = null;
+            foreach (var item in box.Items)
+                item.Ledger = new List<CountEntry>();
+            SaveOrUndo(delegate
+            {
+                box.Completed = completed;
+                for (int i = 0; i < previous.Length; i++)
+                    box.Items[i].Ledger = previous[i];
+            });
         }
 
         public void Complete(PackingBox box)

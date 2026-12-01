@@ -181,6 +181,35 @@ namespace TuichePacking
 
     }
 
+    internal sealed class FittedReadout : Label
+    {
+        internal FittedReadout()
+        {
+            Dock = DockStyle.Fill;
+            ForeColor = ConsoleUi.Blue;
+            Font = ConsoleUi.WeightFont;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
+            if (TextAlign == ContentAlignment.MiddleCenter)
+                flags |= TextFormatFlags.HorizontalCenter;
+            else if (TextAlign == ContentAlignment.MiddleRight)
+                flags |= TextFormatFlags.Right;
+            if (ClientSize.Width < 1 || ClientSize.Height < 1)
+                return;
+            var measured = TextRenderer.MeasureText(e.Graphics, Text, Font, Size.Empty, flags);
+            float factor = Math.Min(ClientSize.Width / (float)Math.Max(1, measured.Width),
+                ClientSize.Height / (float)Math.Max(1, measured.Height));
+            if (factor >= 1)
+                TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, ForeColor, flags);
+            else
+                using (var smaller = new Font(Font.FontFamily, Math.Max(1, Font.Size * factor * 0.96f), Font.Style))
+                    TextRenderer.DrawText(e.Graphics, Text, smaller, ClientRectangle, ForeColor, flags);
+        }
+    }
+
     internal class ConsoleGrid : DataGridView
     {
         internal ConsoleGrid() { DoubleBuffered = true; }

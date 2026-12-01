@@ -16,6 +16,7 @@ namespace TuichePacking
         private static readonly string[] Required = { "商品名称", "门店名称", "配货数量", "箱号" };
         public List<PackingBox> Boxes { get; private set; }
         public string Digest { get; private set; }
+        internal string Number { get; set; }
 
         public static DispatchImport Read(string path)
         {

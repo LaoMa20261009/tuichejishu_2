@@ -6,8 +6,8 @@ using System.Text;
 
 namespace TuichePacking
 {
-    internal enum ScaleFormat { Unknown, PlainText, Cas, DigitOpBox }
-    internal enum ScaleMode { Auto, CasActive, CasPassive, DigitOpBox }
+    internal enum ScaleFormat { Unknown, PlainText, Cas, DigitOpBox, VendorSdk }
+    internal enum ScaleMode { Auto, CasActive, CasPassive, DigitOpBox, VendorSdk }
 
     internal sealed class ScaleSample
     {
@@ -22,8 +22,14 @@ namespace TuichePacking
             {
                 if (Format == ScaleFormat.Cas) return "顶尖 OS2 CAS";
                 if (Format == ScaleFormat.DigitOpBox) return "顶尖 OS2 DigitOpBox";
+                if (Format == ScaleFormat.VendorSdk) return "顶尖 OS2 SDK";
                 return "文本协议";
             }
+        }
+
+        internal static string FormatGrams(decimal grams)
+        {
+            return grams.ToString("0.########", CultureInfo.CurrentCulture) + " 克";
         }
 
         internal string Describe()
@@ -211,7 +217,7 @@ namespace TuichePacking
             return Encoding.ASCII.GetString(pending.GetRange(start, count).ToArray());
         }
 
-        private static bool TryDigitUnit(int unit, out decimal multiplier)
+        internal static bool TryDigitUnit(int unit, out decimal multiplier)
         {
             switch (unit)
             {
@@ -225,7 +231,7 @@ namespace TuichePacking
             }
         }
 
-        private static bool TryUnit(string unit, out decimal multiplier)
+        internal static bool TryUnit(string unit, out decimal multiplier)
         {
             switch (unit)
             {
@@ -301,6 +307,10 @@ namespace TuichePacking
     internal sealed class ScaleConnection : IDisposable
     {
         private readonly SerialPort serial;
+        private readonly Os2Sdk sdk;
+        private readonly string portName;
+        private readonly int baudRate;
+        private bool disposed;
         private readonly bool dtrEnabled, rtsEnabled;
         private readonly ScaleMode mode;
         private readonly ScaleFrameDecoder decoder = new ScaleFrameDecoder();
@@ -308,9 +318,13 @@ namespace TuichePacking
         private readonly byte[] buffer = new byte[4096];
         private readonly Queue<byte> tail = new Queue<byte>();
 
-        internal string PortName { get { return serial.PortName; } }
-        internal int BaudRate { get { return serial.BaudRate; } }
-        internal bool IsOpen { get { return serial.IsOpen; } }
+        internal string PortName { get { return portName; } }
+        internal int BaudRate { get { return baudRate; } }
+        internal bool UsesSdk { get { return sdk != null; } }
+        internal bool OpeningSdk { get { return UsesSdk && !sdk.Opened && !disposed; } }
+        internal bool IsOpen { get { return !disposed && (UsesSdk || serial.IsOpen); } }
+        internal ScaleSample FreshSample { get { return DateTime.UtcNow - lastFrame <= TimeSpan.FromSeconds(2) ? LastSample : null; } }
+        private DateTime lastFrame;
         internal ScaleSample LastSample { get; private set; }
         internal long FrameCount { get; private set; }
         internal long ReceivedBytes { get; private set; }
@@ -319,14 +333,26 @@ namespace TuichePacking
         internal ScaleConnection(SerialPort serial, ScaleMode mode = ScaleMode.Auto)
         {
             this.serial = serial;
+            portName = serial.PortName;
+            baudRate = serial.BaudRate;
             this.mode = mode;
             dtrEnabled = serial.DtrEnable;
             rtsEnabled = serial.RtsEnable;
             polling = new ScalePolling(DateTime.UtcNow, mode);
         }
 
+        internal ScaleConnection(string port, int baud)
+        {
+            portName = port;
+            baudRate = baud;
+            mode = ScaleMode.VendorSdk;
+            sdk = new Os2Sdk(port, baud);
+        }
+
         internal string Diagnostics()
         {
+            if (UsesSdk)
+                return String.Format("{0} / {1} / 顶尖 SDK，收到 {2} 条读数", PortName, BaudRate, FrameCount);
             return String.Format("{0} / {1} / 8N1   {2}   DTR={3} RTS={4}   请求 {5} 次   收到 {6} 字节   识别 {7} 帧",
                 PortName, BaudRate, mode, dtrEnabled ? "开" : "关", rtsEnabled ? "开" : "关",
                 RequestCount, ReceivedBytes, FrameCount);
@@ -339,6 +365,8 @@ namespace TuichePacking
 
         internal List<ScaleSample> Read()
         {
+            if (UsesSdk)
+                return Publish(sdk.Drain());
             int waiting = Math.Min(buffer.Length, serial.BytesToRead);
             int length = waiting > 0 ? serial.Read(buffer, 0, waiting) : 0;
             ReceivedBytes += length;
@@ -349,18 +377,33 @@ namespace TuichePacking
                 tail.Enqueue(buffer[i]);
             }
             var samples = decoder.Read(buffer, length);
-            FrameCount += samples.Count;
             var request = polling.Next(DateTime.UtcNow, samples, decoder.SawAcknowledge);
             if (request != null)
             {
                 serial.Write(request, 0, request.Length);
                 RequestCount++;
             }
+            return Publish(samples);
+        }
+
+        private List<ScaleSample> Publish(List<ScaleSample> samples)
+        {
+            FrameCount += samples.Count;
             if (samples.Count > 0)
+            {
                 LastSample = samples[samples.Count - 1];
+                lastFrame = DateTime.UtcNow;
+            }
             return samples;
         }
 
-        public void Dispose() { serial.Dispose(); }
+        public void Dispose()
+        {
+            disposed = true;
+            if (UsesSdk)
+                sdk.Dispose();
+            else
+                serial.Dispose();
+        }
     }
 }

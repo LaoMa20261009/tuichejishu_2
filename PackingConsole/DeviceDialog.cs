@@ -77,6 +77,9 @@ namespace TuichePacking
 
         internal ScaleConnection Open()
         {
+            if (Mode == ScaleMode.VendorSdk)
+                return new ScaleConnection(Port, Baud);
+
             var connection = new SerialPort(Port, Baud, Parity.None, 8, StopBits.One)
             {
                 ReadTimeout = 150, WriteTimeout = 150, Handshake = Handshake.None,
@@ -101,6 +104,7 @@ namespace TuichePacking
         };
         private readonly Timer timer = new Timer { Interval = 50 };
         private readonly Label feedback = ConsoleUi.Label("选择串口后可测试秤重数据。");
+        private readonly Label liveWeight = new FittedReadout { Text = "— 克", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight };
         private readonly Button test = ConsoleUi.Button("测试通讯");
         private readonly Button findScale = ConsoleUi.Button("自动查找串口");
         private readonly Button findCameras = ConsoleUi.Button("自动查找 USB 相机");
@@ -119,6 +123,7 @@ namespace TuichePacking
         private long startFrames, startBytes;
         private string diagnosticText;
         internal DeviceSettings Settings { get; private set; }
+        internal Func<decimal, decimal> SharedWeight { get; set; }
 
         internal DeviceDialog(DeviceSettings settings, Func<DeviceSettings, ScaleConnection> activeConnection, Func<string> livePort, Action zero, bool canZero)
         {
@@ -127,7 +132,7 @@ namespace TuichePacking
             SuspendLayout();
             ConsoleUi.ConfigureForm(this);
             Text = "配置";
-            ClientSize = new Size(840, 765);
+            ClientSize = new Size(840, 808);
             StartPosition = FormStartPosition.Manual;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = MinimizeBox = false;
@@ -139,19 +144,20 @@ namespace TuichePacking
             frequency.Items.AddRange(new object[] { "20 Hz", "50 Hz" });
             frequency.SelectedIndex = settings.Frequency == 20 ? 0 : 1;
             tolerance.Value = settings.Tolerance;
-            mode.Items.AddRange(new object[] { "自动识别", "CAS 主动上报", "CAS 被动请求", "DigitOpBox" });
+            mode.Items.AddRange(new object[] { "自动识别", "CAS 主动上报", "CAS 被动请求", "DigitOpBox", "顶尖 SDK（32 位）" });
             mode.SelectedIndex = (int)settings.Mode;
             controlLines.Checked = settings.ControlLines;
+            controlLines.Enabled = settings.Mode != ScaleMode.VendorSdk;
 
             var layout = ConsoleUi.Table(1, 4);
             layout.Padding = new Padding(12);
-            foreach (int height in new[] { 37, 299, 292, 65 })
+            foreach (int height in new[] { 37, 342, 292, 65 })
                 layout.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
             layout.Controls.Add(ConsoleUi.Label("⚙　配置", ConsoleUi.Blue, true), 0, 0);
-            var scale = ConsoleUi.Table(2, 10);
+            var scale = ConsoleUi.Table(2, 11);
             scale.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             scale.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            foreach (int height in new[] { 33, 25, 28, 25, 28, 23, 30, 36, 29, 30 })
+            foreach (int height in new[] { 33, 25, 28, 25, 28, 23, 30, 36, 29, 30, 43 })
                 scale.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
             scale.Controls.Add(ConsoleUi.Label("工业电子秤配置", ConsoleUi.Ink, true), 0, 0);
             var reset = ConsoleUi.Button("软件置零");
@@ -180,6 +186,10 @@ namespace TuichePacking
             copyDiagnostics.Enabled = false;
             scale.Controls.Add(copyDiagnostics, 0, 9);
             scale.SetColumnSpan(copyDiagnostics, 2);
+            liveWeight.Font = ConsoleUi.WeightFont;
+            liveWeight.ForeColor = ConsoleUi.Blue;
+            scale.Controls.Add(ConsoleUi.Label("实时重量", ConsoleUi.Ink, true), 0, 10);
+            scale.Controls.Add(liveWeight, 1, 10);
             copyDiagnostics.Click += delegate
             {
                 if (!String.IsNullOrEmpty(diagnosticText))
@@ -206,6 +216,7 @@ namespace TuichePacking
             {
                 ConsoleUi.FitToDesktop(this);
                 RefreshCameras(settings.Camera1, settings.Camera2);
+                timer.Start();
             };
             var cancel = ConsoleUi.Button("取消");
             cancel.DialogResult = DialogResult.Cancel;
@@ -228,7 +239,7 @@ namespace TuichePacking
             footer.Padding = new Padding(0, 0, 12, 0);
             CancelButton = cancel;
             layout.Dock = DockStyle.Top;
-            layout.Height = 717;
+            layout.Height = 760;
             var viewport = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
             viewport.Controls.Add(layout);
             var shell = ConsoleUi.Table(1, 2);
@@ -238,7 +249,26 @@ namespace TuichePacking
             shell.Controls.Add(footer, 0, 1);
             Controls.Add(shell);
             ResumeLayout(true);
-            test.Click += delegate { StartTest(); };
+            test.Click += delegate
+            {
+                if (testPort == null)
+                    StartTest();
+                else
+                {
+                    EndTest();
+                    feedback.Text = "已停止测试。";
+                }
+            };
+            ports.SelectedIndexChanged += delegate { EndTest(); };
+            baud.SelectedIndexChanged += delegate { EndTest(); };
+            controlLines.CheckedChanged += delegate { EndTest(); };
+            mode.SelectedIndexChanged += delegate
+            {
+                EndTest();
+                controlLines.Enabled = mode.Enabled && mode.SelectedIndex != (int)ScaleMode.VendorSdk;
+                if (controlLines.Enabled == false && mode.Enabled)
+                    feedback.Text = "顶尖 SDK 模式需要将 SensorDll.dll 放到 EXE 同一目录。";
+            };
             findScale.Click += async delegate { await SearchScales(save); };
             findCameras.Click += delegate { RefreshCameras(CameraId(cameraOne), CameraId(cameraTwo)); };
             timer.Tick += delegate { PollTest(); };
@@ -389,7 +419,10 @@ namespace TuichePacking
                 search = null;
                 tokenSource.Dispose();
                 if (!closing)
-                    findScale.Enabled = test.Enabled = save.Enabled = ports.Enabled = baud.Enabled = mode.Enabled = controlLines.Enabled = true;
+                {
+                    findScale.Enabled = test.Enabled = save.Enabled = ports.Enabled = baud.Enabled = mode.Enabled = true;
+                    controlLines.Enabled = mode.SelectedIndex != (int)ScaleMode.VendorSdk;
+                }
             }
         }
 
@@ -431,9 +464,8 @@ namespace TuichePacking
                 startFrames = testPort.FrameCount;
                 startBytes = testPort.ReceivedBytes;
                 testUntil = DateTime.UtcNow.AddSeconds(7);
-                feedback.Text = "等待新的称重帧…";
-                test.Enabled = false;
-                timer.Start();
+                feedback.Text = "等待新的称重数据…";
+                test.Text = "停止测试";
             }
             catch (Exception error)
             {
@@ -444,37 +476,58 @@ namespace TuichePacking
 
         private void PollTest()
         {
+            var connection = testPort ?? activeConnection(Current());
             try
             {
-                if (!testPort.IsOpen)
+                if (testPort != null && !testPort.IsOpen)
                     throw new IOException("测试期间串口已断开。");
-                if (ownsTestPort)
+                if (testPort != null && ownsTestPort)
                     testPort.Read();
-                if (testPort.FrameCount > startFrames)
-                    feedback.Text = "收到新数据 · " + testPort.LastSample.Describe();
-                else if (DateTime.UtcNow < testUntil)
+                var sample = connection == null ? null : connection.FreshSample;
+                if (sample != null && sample.Grams.HasValue)
                 {
-                    feedback.Text = String.Format("等待新数据 · 本次收到 {0} 字节", testPort.ReceivedBytes - startBytes);
-                    return;
+                    decimal grams = sample.Grams.Value;
+                    liveWeight.Text = ScaleSample.FormatGrams(!ownsTestPort && SharedWeight != null ? SharedWeight(grams) : grams);
                 }
                 else
-                    feedback.Text = testPort.ReceivedBytes == startBytes
-                        ? "COM 已打开，本次没有收到秤返回的字节。"
-                        : "已收到串口数据，但未识别出新的有效称重帧。";
+                    liveWeight.Text = "— 克";
+                if (testPort == null)
+                    return;
+
+                long bytes = testPort.ReceivedBytes - startBytes;
+                long frames = testPort.FrameCount - startFrames;
+                if (frames > 0 && sample != null)
+                    feedback.Text = "收到新数据 · " + sample.Describe();
+                else if (testPort.UsesSdk)
+                    feedback.Text = testPort.OpeningSdk ? "厂商 SDK 正在打开串口…" : "厂商 SDK 已打开串口，等待称重数据。";
+                else if (DateTime.UtcNow < testUntil)
+                    feedback.Text = String.Format("等待新数据 · 本次收到 {0} 字节", bytes);
+                else
+                    feedback.Text = frames > 0 ? "当前未收到新称重帧。" : bytes == 0
+                        ? "COM 已打开，本次没有收到秤返回的字节。" : "已收到串口数据，但未识别出新的有效称重帧。";
+
+                if (frames > 0 || DateTime.UtcNow >= testUntil)
+                {
+                    diagnosticText = feedback.Text + Environment.NewLine + (testPort.UsesSdk
+                        ? "收到 " + frames + " 条厂商 SDK 称重数据。"
+                        : "测试期间收到 " + bytes + " 字节，识别 " + frames + " 帧。" + Environment.NewLine
+                            + "最近收到的字节：" + (bytes == 0 ? "无新字节" : testPort.RecentBytes()))
+                        + Environment.NewLine + testPort.Diagnostics();
+                    copyDiagnostics.Enabled = true;
+                }
             }
-            catch (Exception error) { feedback.Text = error.Message; }
-            var bytes = testPort.ReceivedBytes - startBytes;
-            diagnosticText = feedback.Text + Environment.NewLine + "测试期间收到 " + bytes
-                + " 字节，识别 " + (testPort.FrameCount - startFrames) + " 帧。" + Environment.NewLine
-                + testPort.Diagnostics() + Environment.NewLine
-                + "最近收到的字节：" + (bytes == 0 ? "无新字节" : testPort.RecentBytes());
-            copyDiagnostics.Enabled = true;
-            EndTest();
+            catch (Exception error)
+            {
+                liveWeight.Text = "— 克";
+                feedback.Text = error.Message;
+                diagnosticText = feedback.Text;
+                copyDiagnostics.Enabled = true;
+                EndTest();
+            }
         }
 
         private void EndTest()
         {
-            timer.Stop();
             var connection = testPort;
             testPort = null;
             if (ownsTestPort && connection != null)
@@ -482,7 +535,7 @@ namespace TuichePacking
                 catch (IOException) { }
                 catch (InvalidOperationException) { }
             ownsTestPort = false;
-            test.Enabled = true;
+            test.Text = "测试通讯";
         }
 
         protected override void OnFormClosed(FormClosedEventArgs e)
