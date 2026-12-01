@@ -72,46 +72,47 @@ namespace TuichePacking
 
     }
 
-    internal static class ScaleProtocol
-    {
-        internal static IEnumerable<decimal> Read(ref string buffer, string incoming)
-        {
-            var lines = (buffer + incoming).Split('\r', '\n');
-            buffer = lines[lines.Length - 1];
-            if (buffer.Length > 128)
-                buffer = "";
-            var values = new List<decimal>();
-            for (var index = 0; index < lines.Length - 1; index++)
-            {
-                decimal value;
-                var line = lines[index].Trim().TrimEnd('g', 'G').Trim();
-                if (Decimal.TryParse(line, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
-                    CultureInfo.InvariantCulture, out value) && Math.Abs(value) <= 10000000)
-                    values.Add(value);
-            }
-            return values;
-        }
-    }
-
     internal sealed class ScaleReading
     {
-        private static readonly TimeSpan SampleTimeout = TimeSpan.FromSeconds(1);
+        private static readonly TimeSpan SampleTimeout = TimeSpan.FromMilliseconds(1500);
         private readonly Queue<decimal> samples = new Queue<decimal>();
         private DateTime stableSince;
         private DateTime latest;
         private decimal stableAnchor;
+        private bool? deviceStable;
+        internal ScaleSample Reported { get; private set; }
         internal decimal Value { get; private set; }
-        internal bool Online { get { return samples.Count > 0 && DateTime.UtcNow - latest <= SampleTimeout; } }
-        internal bool Stable { get { return Online && stableSince != default(DateTime) && latest - stableSince >= TimeSpan.FromMilliseconds(350); } }
+        internal bool Online { get { return latest != default(DateTime) && DateTime.UtcNow - latest <= SampleTimeout; } }
+        internal bool HasWeight { get { return Online && (Reported == null || Reported.Grams.HasValue); } }
+        internal bool Stable { get { return HasWeight && (deviceStable ?? (stableSince != default(DateTime)
+            && latest - stableSince >= TimeSpan.FromMilliseconds(350))); } }
         internal decimal Tolerance { get; set; }
 
         internal ScaleReading() { Tolerance = 0.05m; }
+
+        internal void Report(ScaleSample sample, DateTime now)
+        {
+            if (sample.Format == ScaleFormat.PlainText && sample.Grams.HasValue)
+                Accept(sample.Grams.Value, now);
+            else
+            {
+                samples.Clear();
+                stableSince = default(DateTime);
+                latest = now;
+                deviceStable = sample.Stable;
+                if (sample.Grams.HasValue)
+                    Value = sample.Grams.Value;
+            }
+            Reported = sample;
+        }
 
         internal void Accept(decimal value, DateTime now)
         {
             if (now - latest > SampleTimeout)
                 Reset();
             latest = now;
+            deviceStable = null;
+            Reported = null;
             samples.Enqueue(value);
             if (samples.Count > 5)
                 samples.Dequeue();
@@ -132,6 +133,8 @@ namespace TuichePacking
         {
             samples.Clear();
             latest = stableSince = default(DateTime);
+            Reported = null;
+            deviceStable = null;
         }
     }
 }

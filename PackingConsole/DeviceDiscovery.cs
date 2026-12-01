@@ -13,7 +13,7 @@ namespace TuichePacking
 {
     internal static class DeviceDiscovery
     {
-        internal static readonly int[] BaudRates = { 9600, 19200, 115200 };
+        internal static readonly int[] BaudRates = { 9600, 19200, 38400, 57600, 115200 };
 
         internal static List<DeviceSettings> FindScales(string excludedPort, CancellationToken token)
         {
@@ -42,14 +42,13 @@ namespace TuichePacking
             {
                 using (var port = candidate.Open())
                 {
-                    var deadline = DateTime.UtcNow.AddMilliseconds(1400);
-                    string buffer = "";
+                    var deadline = DateTime.UtcNow.AddMilliseconds(3300);
                     int samples = 0;
                     while (DateTime.UtcNow < deadline)
                     {
                         token.ThrowIfCancellationRequested();
-                        samples += ScaleProtocol.Read(ref buffer, port.ReadExisting()).Count();
-                        if (samples >= 3)
+                        samples += port.Read().Count;
+                        if (samples >= (port.LastSample != null && port.LastSample.Format != ScaleFormat.PlainText ? 2 : 3))
                             return true;
                         token.WaitHandle.WaitOne(50);
                     }
@@ -59,6 +58,7 @@ namespace TuichePacking
             catch (IOException) { }
             catch (InvalidOperationException) { }
             catch (ArgumentException) { }
+            catch (TimeoutException) { }
             return false;
         }
     }

@@ -3,7 +3,6 @@ using System.Drawing;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.IO.Ports;
 using System.Linq;
 using System.Windows.Forms;
 
@@ -53,8 +52,7 @@ namespace TuichePacking
         private readonly Timer cameraTimer = new Timer { Interval = 600 };
         private readonly ScaleReading scale = new ScaleReading();
         private DeviceSettings settings = new DeviceSettings();
-        private SerialPort port;
-        private string buffer = "";
+        private ScaleConnection port;
         private decimal? baseline;
         private PackingBox currentBox;
         private PackingItem currentItem;
@@ -73,7 +71,7 @@ namespace TuichePacking
         internal MainForm(PackingState state)
         {
             this.state = state;
-            Text = "螃蟹装箱计数系统 2.5";
+            Text = "螃蟹装箱计数系统 2.6";
             SuspendLayout();
             ConsoleUi.ConfigureForm(this);
             StartPosition = FormStartPosition.CenterScreen;
@@ -828,7 +826,9 @@ namespace TuichePacking
         {
             using (var dialog = new DeviceDialog(settings,
                 choice => port != null && settings.Port == choice.Port && settings.Baud == choice.Baud
-                    ? (bool?)scale.Online : null, () => port == null ? "" : port.PortName, Tare, scale.Stable))
+                    ? scale.Online && scale.Reported != null ? "收到数据 · " + scale.Reported.Describe()
+                        : "COM 已打开，等待有效称重帧。"
+                    : null, () => port == null ? "" : port.PortName, Tare, scale.Stable))
             {
                 var area = Screen.FromControl(this).WorkingArea;
                 dialog.Location = new Point(Math.Max(area.Left, Math.Min(Right - dialog.Width - 12, area.Right - dialog.Width)),
@@ -945,15 +945,20 @@ namespace TuichePacking
                     return;
                 }
                 var wasOnline = scale.Online;
-                foreach (var value in ScaleProtocol.Read(ref buffer, port.ReadExisting()))
-                    scale.Accept(value, DateTime.UtcNow);
-                if (!wasOnline)
+                foreach (var sample in port.Read())
+                {
+                    scale.Report(sample, DateTime.UtcNow);
+                    if (!sample.Grams.HasValue)
+                        baseline = null;
+                }
+                if (!wasOnline || !scale.Online)
                     baseline = null;
                 ShowScale();
             }
             catch (IOException error) { Disconnect(); status.Text = "电子秤断开：" + error.Message; }
             catch (InvalidOperationException error) { Disconnect(); status.Text = "电子秤断开：" + error.Message; }
             catch (UnauthorizedAccessException error) { Disconnect(); status.Text = "电子秤断开：" + error.Message; }
+            catch (TimeoutException error) { Disconnect(); status.Text = "串口读写超时：" + error.Message; }
         }
 
         private void ShowScale()
@@ -961,10 +966,12 @@ namespace TuichePacking
             bool live = scale.Online && port != null;
             scaleChip.SetConnection(port == null ? "" : port.PortName,
                 live ? "● 在线" : port == null ? "未连接" : "等待", live);
-            sampleRate.Text = port == null ? "" : "读取频率  " + settings.Frequency + " Hz";
-            stableStatus.Text = scale.Stable ? "● 称重稳定" : scale.Online ? "○ 重量波动" : "○ 无数据";
-            stableStatus.ForeColor = scale.Stable ? ConsoleUi.Green : ConsoleUi.Muted;
-            weight.Text = scale.Online ? (scale.Value - (baseline ?? 0)).ToString("0.0#", CultureInfo.CurrentCulture) + " g" : "— g";
+            sampleRate.Text = port == null ? "" : live && scale.Reported != null
+                ? scale.Reported.FormatName + (scale.HasWeight ? "" : "  ·  " + scale.Reported.Fault)
+                : "已打开 " + port.PortName + " / " + port.BaudRate + "，等待称重帧";
+            stableStatus.Text = scale.Stable ? "● 称重稳定" : scale.HasWeight ? "○ 重量波动" : live ? "○ 秤状态异常" : "○ 无数据";
+            stableStatus.ForeColor = scale.Stable ? ConsoleUi.Green : live && !scale.HasWeight ? ConsoleUi.Red : ConsoleUi.Muted;
+            weight.Text = scale.HasWeight ? (scale.Value - (baseline ?? 0)).ToString("0.0#", CultureInfo.CurrentCulture) + " g" : "— g";
             tare.Enabled = scale.Stable;
             capture.Enabled = add.Enabled && scale.Stable && baseline.HasValue;
         }
@@ -974,7 +981,6 @@ namespace TuichePacking
             sampler.Stop();
             var connection = port;
             port = null;
-            buffer = "";
             baseline = null;
             scale.Reset();
             if (connection != null)

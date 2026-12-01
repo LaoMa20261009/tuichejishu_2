@@ -60,10 +60,13 @@ namespace TuichePacking
             });
         }
 
-        internal SerialPort Open()
+        internal ScaleConnection Open()
         {
-            var connection = new SerialPort(Port, Baud, Parity.None, 8, StopBits.One);
-            try { connection.Open(); return connection; }
+            var connection = new SerialPort(Port, Baud, Parity.None, 8, StopBits.One)
+            {
+                ReadTimeout = 150, WriteTimeout = 150, Handshake = Handshake.None
+            };
+            try { connection.Open(); return new ScaleConnection(connection); }
             catch { connection.Dispose(); throw; }
         }
     }
@@ -89,14 +92,13 @@ namespace TuichePacking
         private readonly Label cameraFeedback = ConsoleUi.Label("");
         private CancellationTokenSource search;
         private bool closing;
-        private readonly Func<DeviceSettings, bool?> activeSample;
+        private readonly Func<DeviceSettings, string> activeSample;
         private readonly Func<string> livePort;
-        private SerialPort testPort;
-        private string testBuffer = "";
+        private ScaleConnection testPort;
         private DateTime testUntil;
         internal DeviceSettings Settings { get; private set; }
 
-        internal DeviceDialog(DeviceSettings settings, Func<DeviceSettings, bool?> activeSample, Func<string> livePort, Action zero, bool canZero)
+        internal DeviceDialog(DeviceSettings settings, Func<DeviceSettings, string> activeSample, Func<string> livePort, Action zero, bool canZero)
         {
             this.activeSample = activeSample;
             this.livePort = livePort;
@@ -314,7 +316,7 @@ namespace TuichePacking
             var accepted = Current();
             var alreadyOpen = livePort();
             findScale.Enabled = test.Enabled = save.Enabled = ports.Enabled = baud.Enabled = false;
-            feedback.Text = "正在逐个检查可用串口与波特率…";
+            feedback.Text = "正在探测串口的顶尖 OS2 称重数据…";
             try
             {
                 var matches = await Task.Run(() => DeviceDiscovery.FindScales(alreadyOpen, tokenSource.Token));
@@ -330,8 +332,9 @@ namespace TuichePacking
                 {
                     UpdatePorts(accepted.Port);
                     if (matches.Count == 0)
-                        feedback.Text = String.IsNullOrEmpty(alreadyOpen) ? "未发现发送有效克数的串口。"
-                            : "保留当前连接 " + alreadyOpen + "，未发现其他秤。";
+                        feedback.Text = !String.IsNullOrEmpty(alreadyOpen) ? "保留当前连接 " + alreadyOpen + "，未发现其他秤。"
+                            : SerialPort.GetPortNames().Length == 0 ? "未检测到 COM 口。请检查 CH341 驱动和 USB 接线。"
+                            : "已发现 COM 口，但没有有效称重帧。请检查接线、波特率或秤的通讯模式。";
                     else
                         feedback.Text = "发现 " + String.Join("、", matches.Select(match => match.Port + " / " + match.Baud))
                             + "；请确认选用的电子秤。";
@@ -368,15 +371,15 @@ namespace TuichePacking
                 return;
             }
             var active = activeSample(choice);
-            if (active.HasValue)
+            if (active != null)
             {
-                feedback.Text = active.Value ? "通讯正常，已收到重量数据。" : "当前串口没有有效重量。";
+                feedback.Text = active;
                 return;
             }
             try
             {
                 testPort = choice.Open();
-                testUntil = DateTime.UtcNow.AddSeconds(4);
+                testUntil = DateTime.UtcNow.AddSeconds(5);
                 feedback.Text = "正在等待秤重数据…";
                 test.Enabled = false;
                 timer.Start();
@@ -388,12 +391,13 @@ namespace TuichePacking
         {
             try
             {
-                if (ScaleProtocol.Read(ref testBuffer, testPort.ReadExisting()).Any())
-                    feedback.Text = "通讯正常，已收到重量数据。";
+                var sample = testPort.Read().LastOrDefault();
+                if (sample != null)
+                    feedback.Text = "收到数据 · " + sample.Describe();
                 else if (DateTime.UtcNow < testUntil)
                     return;
                 else
-                    feedback.Text = "超时：未收到有效的克数数据。";
+                    feedback.Text = "COM 已打开，但未收到有效的 OS2 称重帧或文本重量。";
             }
             catch (Exception error) { feedback.Text = error.Message; }
             EndTest();
@@ -407,7 +411,6 @@ namespace TuichePacking
                 testPort.Dispose();
                 testPort = null;
             }
-            testBuffer = "";
             test.Enabled = true;
         }
 

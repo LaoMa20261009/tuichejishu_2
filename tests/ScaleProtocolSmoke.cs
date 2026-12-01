@@ -1,0 +1,83 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using TuichePacking;
+
+// Compile with PackingConsole/ScaleConnection.cs and PackingConsole/ScaleReading.cs.
+internal static class ScaleProtocolSmoke
+{
+    private static void Check(bool condition, string scenario)
+    {
+        if (!condition)
+            throw new InvalidOperationException(scenario);
+    }
+
+    private static byte[] Hex(string value)
+    {
+        return Enumerable.Range(0, value.Length / 2).Select(i => Convert.ToByte(value.Substring(2 * i, 2), 16)).ToArray();
+    }
+
+    private static List<ScaleSample> Feed(ScaleFrameDecoder decoder, byte[] bytes)
+    {
+        return decoder.Read(bytes, bytes.Length);
+    }
+
+    private static void Main()
+    {
+        var decoder = new ScaleFrameDecoder();
+        var cas = Hex("0102532030312e3233346b67650304");
+        for (int i = 0; i < cas.Length - 2; i++)
+            Check(Feed(decoder, new[] { cas[i] }).Count == 0, "partial CAS frame");
+        var received = Feed(decoder, cas.Skip(cas.Length - 2).ToArray()).Single();
+        Check(received.Format == ScaleFormat.Cas && received.Grams == 1234 && received.Stable == true, "CAS kilograms");
+
+        var active = Hex("025320203132332e3420673e0310");
+        Check(Feed(decoder, active).Single().Grams == 123.4m, "active CAS with no SOH and a status byte");
+
+        var unstable = Hex("0201552d30302e3131356b676f0304");
+        received = Feed(decoder, unstable).Single();
+        Check(received.Grams == -115 && received.Stable == false, "CAS other prefix and negative weight");
+        var badCas = (byte[])cas.Clone();
+        badCas[12] ^= 1;
+        Check(Feed(new ScaleFrameDecoder(), badCas.Concat(cas).ToArray()).Single().Grams == 1234, "CAS checksum and resync");
+
+        var fault = Feed(decoder, Hex("010246202d2d2d2d2d2d6b676a0304")).Single();
+        Check(!fault.Grams.HasValue && !String.IsNullOrEmpty(fault.Fault), "fault is not a weight");
+        var reading = new ScaleReading();
+        reading.Report(received, DateTime.UtcNow);
+        Check(reading.HasWeight && !reading.Stable, "hardware unstable flag");
+        reading.Report(fault, DateTime.UtcNow);
+        Check(reading.Online && !reading.HasWeight && !reading.Stable, "fault invalidates previous measured weight");
+
+        // V1.032 signed-magnitude examples, with the SDK's CRC-16/XMODEM and high-byte-first checksum.
+        var digit = Hex("ab00000000800200000000083501000103800004d21662");
+        decoder = new ScaleFrameDecoder();
+        Check(Feed(decoder, digit.Take(14).ToArray()).Count == 0, "partial binary payload");
+        var binary = Feed(decoder, digit.Skip(14).ToArray()).Single();
+        Check(binary.Format == ScaleFormat.DigitOpBox && binary.Grams == -1234 && binary.Stable == true, "DigitOpBox kilograms");
+        var bad = digit.ToArray();
+        bad[bad.Length - 1] ^= 1;
+        Check(Feed(new ScaleFrameDecoder(), bad.Concat(digit).ToArray()).Single().Grams == -1234, "CRC check and resync");
+        var push = Hex("ab00000000830000000000083600000000000004d227fb");
+        Check(Feed(decoder, push).Single().Grams == 1234, "DigitOpBox active grams");
+        reading.Report(binary, DateTime.UtcNow);
+        Check(reading.HasWeight && reading.Stable && reading.Value == -1234, "device stable reading replaces fault");
+
+        var text = Feed(new ScaleFrameDecoder(), Encoding.ASCII.GetBytes("123.45 g\r\n")).Single();
+        Check(text.Format == ScaleFormat.PlainText && text.Grams == 123.45m && !text.Stable.HasValue, "legacy text");
+        var start = DateTime.UtcNow;
+        var polling = new ScalePolling(start);
+        var none = new List<ScaleSample>();
+        Check(polling.Next(start, none, false) == null, "listen for unsolicited data");
+        Check(polling.Next(start.AddMilliseconds(350), none, false).SequenceEqual(Hex("11")), "SDK passive request");
+        Check(polling.Next(start.AddMilliseconds(850), none, false).SequenceEqual(Hex("05")), "CAS handshake");
+        Check(polling.Next(start.AddMilliseconds(880), none, true).SequenceEqual(Hex("11")), "request after ACK");
+        Check(polling.Next(start.AddMilliseconds(1320), none, false).SequenceEqual(Hex("ab00000000800200000000002d")), "binary read command");
+
+        polling = new ScalePolling(start);
+        Check(polling.Next(start.AddMilliseconds(100), new List<ScaleSample> { binary }, false) == null, "streaming frame suppresses poll");
+        Check(polling.Next(start.AddMilliseconds(350), none, false).SequenceEqual(Hex("ab00000000800200000000002d")), "binary polling");
+        Console.WriteLine("OS2 CAS and DigitOpBox parsing, weight conversion, status, text compatibility and read-only polling passed.");
+    }
+}

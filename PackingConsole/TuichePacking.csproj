@@ -41,6 +41,7 @@
     <Compile Include="MainForm.cs" />
     <Compile Include="ConsoleUi.cs" />
     <Compile Include="ScaleReading.cs" />
+    <Compile Include="ScaleConnection.cs" />
     <Compile Include="ImportDialog.cs" />
     <Compile Include="DeviceDialog.cs" />
     <Compile Include="DeviceDiscovery.cs" />
