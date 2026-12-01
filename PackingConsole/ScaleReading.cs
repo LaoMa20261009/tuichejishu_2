@@ -28,6 +28,24 @@ namespace TuichePacking
                 : !String.IsNullOrEmpty(Sex) ? Sex : Fallback; }
         }
         internal bool HasRange { get { return Minimum >= 1 && Maximum >= Minimum && Maximum <= 10000000; } }
+        internal string DimensionsKey
+        {
+            get { return String.Join("|", Sex, Liang.HasValue ? KeyNumber(Liang.Value) : "", KeyNumber(Minimum), KeyNumber(Maximum)); }
+        }
+        internal string SourceKey
+        {
+            get { return DimensionsKey + "|" + Rope + "|" + (Liang.HasValue || HasRange ? "" : Fallback); }
+        }
+
+        private static string KeyNumber(decimal value)
+        {
+            return value.ToString("G29", CultureInfo.InvariantCulture);
+        }
+
+        internal ProductSpec Copy()
+        {
+            return (ProductSpec)MemberwiseClone();
+        }
 
         internal static ProductSpec From(string product)
         {
@@ -51,11 +69,13 @@ namespace TuichePacking
             if (result.Minimum == 90 && result.Maximum == 110) result.Liang = 2.0m;
             var writtenNominal = NominalWeight.Match(LiangRange.Replace(product, ""));
             if (writtenNominal.Success)
-                {
+            {
                 decimal nominal;
                 if (Decimal.TryParse(writtenNominal.Groups[1].Value, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out nominal))
                     result.Liang = nominal;
             }
+            if (!result.Liang.HasValue && result.HasRange)
+                result.Liang = (result.Minimum + result.Maximum) / 100m;
             if (result.Rope.Length == 0)
                 result.Rope = inferredRope;
             return result;

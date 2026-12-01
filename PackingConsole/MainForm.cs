@@ -28,12 +28,10 @@ namespace TuichePacking
         private readonly Button allTab = ConsoleUi.Button("全部");
         private readonly Button previousSpecs = ConsoleUi.Button("‹");
         private readonly Button nextSpecs = ConsoleUi.Button("›");
-        private readonly Label batchTitle = ConsoleUi.Label("");
+        private readonly Label batchTitle = ConsoleUi.Label("", ConsoleUi.Ink, true);
         private readonly Label specsHelp = ConsoleUi.Label("", ConsoleUi.Muted);
         private readonly Label ledgerTitle = ConsoleUi.Label("", ConsoleUi.Green, true);
         private readonly Label totals = ConsoleUi.Label("");
-        private readonly TextBox boxTotals = new TextBox { Dock = DockStyle.Bottom, Height = 48, Multiline = true,
-            ScrollBars = ScrollBars.Vertical, ReadOnly = true, BackColor = ConsoleUi.Tint, BorderStyle = BorderStyle.None };
         private readonly Label progressTitle = ConsoleUi.Label("", ConsoleUi.Ink, true);
         private readonly Label progressLabel = ConsoleUi.Label("", ConsoleUi.Blue, true);
         private readonly Label status = ConsoleUi.Label("", ConsoleUi.Muted);
@@ -74,7 +72,7 @@ namespace TuichePacking
         internal MainForm(PackingState state)
         {
             this.state = state;
-            Text = "螃蟹装箱计数系统 2.8";
+            Text = "螃蟹装箱计数系统 2.9";
             SuspendLayout();
             ConsoleUi.ConfigureForm(this);
             StartPosition = FormStartPosition.CenterScreen;
@@ -238,7 +236,6 @@ namespace TuichePacking
             totals.BackColor = ConsoleUi.Tint;
             totals.Padding = new Padding(8, 0, 0, 0);
             body.Controls.Add(tasks);
-            body.Controls.Add(boxTotals);
             body.Controls.Add(totals);
             body.Controls.Add(tabs);
             body.Controls.Add(heading);
@@ -264,10 +261,10 @@ namespace TuichePacking
             batch.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             batch.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             batch.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            batchTitle.BackColor = ConsoleUi.Blue;
-            batchTitle.ForeColor = Color.White;
-            batchTitle.Padding = new Padding(9, 0, 6, 0);
-            batchTitle.Margin = new Padding(3, 7, 8, 7);
+            batchTitle.BackColor = Color.Transparent;
+            batchTitle.Padding = new Padding(4, 0, 0, 0);
+            specsHelp.TextAlign = ContentAlignment.MiddleRight;
+            specsHelp.Padding = new Padding(0, 0, 4, 0);
             batch.Controls.Add(batchTitle, 0, 0);
             batch.Controls.Add(specsHelp, 1, 0);
             previousSpecs.Width = nextSpecs.Width = 29;
@@ -442,8 +439,8 @@ namespace TuichePacking
             StyleTab(allTab, taskFilter == TaskFilter.All);
             var dispatches = state.DispatchCompletion().ToArray();
             var completed = dispatches.Count(isComplete => isComplete);
-            totals.Text = String.Format("总配货任务  {0} 单    待装箱  {1}    已装箱  {2}",
-                dispatches.Length, dispatches.Length - completed, completed);
+            totals.Text = String.Format("总配货任务{0}单，已完成任务{1}单，剩余任务{2}单",
+                dispatches.Length, completed, dispatches.Length - completed);
             RenderWork();
         }
 
@@ -596,8 +593,6 @@ namespace TuichePacking
                 card.UpdateContent();
             batchTitle.Text = currentBox == null ? "▤  配货单号　—"
                 : "▤  配货单号 " + currentBox.DispatchNumber;
-            boxTotals.Text = "箱号汇总  " + PackingState.BoxTotals(state.Boxes.Where(box =>
-                currentBox == null || box.DispatchNumber == currentBox.DispatchNumber));
             int count = currentBox == null ? 0 : currentBox.Items.Count;
             previousSpecs.Visible = nextSpecs.Visible = count > SpecsPerPage;
             previousSpecs.Enabled = specPage > 0;
@@ -636,7 +631,7 @@ namespace TuichePacking
             card.UpdateContent = delegate
             {
                 bool selected = currentItem == item;
-                bool full = item.Actual == item.Target;
+                bool full = currentBox.Completed.HasValue || item.Actual == item.Target;
                 card.SetOutline(selected ? color : ConsoleUi.Line);
                 card.BackColor = selected ? (color == ConsoleUi.Green ? ConsoleUi.Mint : ConsoleUi.Tint) : Color.White;
                 count.ForeColor = selected ? color : ConsoleUi.Ink;
@@ -714,7 +709,7 @@ namespace TuichePacking
             progress.SetProgress(actual, target);
             progressTitle.Text = currentBox == null ? "▣  当前配货作业进度" : "▣  箱号 " + currentBox.Label + "  当前配货作业进度";
             progressLabel.Text = String.Format("当前整箱总进度  {0} / {1} 只       完成率 {2}", actual, target, Percent(actual, target));
-            finish.Enabled = active && target > 0 && actual == target;
+            finish.Enabled = active;
             clearLedger.Enabled = currentBox != null && (currentBox.Completed.HasValue || currentBox.Items.Any(item => item.Ledger.Count > 0));
             ShowScale();
         }
@@ -781,7 +776,7 @@ namespace TuichePacking
 
         private void Import()
         {
-            using (var dialog = new ImportDialog(state.NextNumber))
+            using (var dialog = new ImportDialog(state))
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK || dialog.Batch == null)
                     return;
@@ -831,7 +826,16 @@ namespace TuichePacking
 
         private void Finish()
         {
-            state.Complete(currentBox);
+            var box = currentBox;
+            if (box == null || box.Completed.HasValue)
+                return;
+            var message = String.Format("箱号 {0} · 已装 {1} / {2} 只。", box.Label, box.Actual, box.Target);
+            if (box.Actual < box.Target)
+                message += String.Format("\n还有 {0} 只未装。", box.Target - box.Actual);
+            if (MessageBox.Show(this, message + "\n确认完成装箱？", "完成装箱", MessageBoxButtons.YesNo,
+                box.Actual < box.Target ? MessageBoxIcon.Warning : MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                return;
+            state.Complete(box);
             status.Text = "已完成装箱";
             baseline = null;
             Render();
@@ -985,7 +989,7 @@ namespace TuichePacking
                 : port.UsesSdk ? port.PortName + (port.OpeningSdk ? " 正在通过顶尖 SDK 连接" : " 已由顶尖 SDK 打开，等待称重数据")
                     : port.ReceivedBytes == 0 ? port.PortName + " 已打开，等待秤返回数据"
                     : port.PortName + " 已收 " + port.ReceivedBytes + " 字节，等待有效称重帧";
-            stableStatus.Text = scale.Stable ? "● 称重稳定" : scale.HasWeight ? "○ 重量波动" : live ? "○ 秤状态异常" : "○ 无数据";
+            stableStatus.Text = scale.Stable ? "● 称重稳定" : scale.HasWeight ? "○ 重量波动" : live ? "○ 秤状态异常" : "";
             stableStatus.ForeColor = scale.Stable ? ConsoleUi.Green : live && !scale.HasWeight ? ConsoleUi.Red : ConsoleUi.Muted;
             var grams = (scale.Reported == null ? null : scale.Reported.Grams) ?? scale.Value;
             weight.Text = scale.HasWeight ? ScaleSample.FormatGrams(grams - (baseline ?? 0)) : "— 克";

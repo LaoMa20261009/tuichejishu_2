@@ -63,6 +63,22 @@ namespace TuichePacking
             return Math.Max(1, (int)Math.Round(logical * drawing.DpiX / 96f));
         }
 
+        internal static void DrawFittedText(Graphics drawing, string text, Font font, Rectangle bounds, Color color,
+            TextFormatFlags flags)
+        {
+            if (bounds.Width < 1 || bounds.Height < 1 || String.IsNullOrEmpty(text))
+                return;
+            flags |= TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
+            var measured = TextRenderer.MeasureText(drawing, text, font, Size.Empty, flags);
+            float factor = Math.Min(bounds.Width / (float)Math.Max(1, measured.Width),
+                bounds.Height / (float)Math.Max(1, measured.Height));
+            if (factor >= 1)
+                TextRenderer.DrawText(drawing, text, font, bounds, color, flags);
+            else
+                using (var smaller = new Font(font.FontFamily, Math.Max(1, font.Size * factor * 0.96f), font.Style))
+                    TextRenderer.DrawText(drawing, text, smaller, bounds, color, flags);
+        }
+
         internal static Label Label(string text, Color? color = null, bool bold = false)
         {
             return new Label
@@ -192,21 +208,12 @@ namespace TuichePacking
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
+            var flags = TextFormatFlags.VerticalCenter;
             if (TextAlign == ContentAlignment.MiddleCenter)
                 flags |= TextFormatFlags.HorizontalCenter;
             else if (TextAlign == ContentAlignment.MiddleRight)
                 flags |= TextFormatFlags.Right;
-            if (ClientSize.Width < 1 || ClientSize.Height < 1)
-                return;
-            var measured = TextRenderer.MeasureText(e.Graphics, Text, Font, Size.Empty, flags);
-            float factor = Math.Min(ClientSize.Width / (float)Math.Max(1, measured.Width),
-                ClientSize.Height / (float)Math.Max(1, measured.Height));
-            if (factor >= 1)
-                TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, ForeColor, flags);
-            else
-                using (var smaller = new Font(Font.FontFamily, Math.Max(1, Font.Size * factor * 0.96f), Font.Style))
-                    TextRenderer.DrawText(e.Graphics, Text, smaller, ClientRectangle, ForeColor, flags);
+            ConsoleUi.DrawFittedText(e.Graphics, Text, Font, ClientRectangle, ForeColor, flags);
         }
     }
 

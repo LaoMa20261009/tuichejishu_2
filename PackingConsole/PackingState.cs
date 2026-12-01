@@ -76,12 +76,20 @@ namespace TuichePacking
     {
         public List<PackingBox> Boxes { get; set; }
         public List<string> Imports { get; set; }
+        public List<SpecRule> SpecRules { get; set; }
 
         public PackingData()
         {
             Boxes = new List<PackingBox>();
             Imports = new List<string>();
+            SpecRules = new List<SpecRule>();
         }
+    }
+
+    public sealed class SpecRule
+    {
+        public string SourceKey { get; set; }
+        public ProductSpec Spec { get; set; }
     }
 
     internal sealed class PackingState
@@ -91,12 +99,12 @@ namespace TuichePacking
         private readonly PackingData data;
 
         public IEnumerable<PackingBox> Boxes { get { return data.Boxes; } }
+        internal IEnumerable<SpecRule> SpecRules { get { return data.SpecRules; } }
 
         internal IEnumerable<bool> DispatchCompletion()
         {
-            // Older saves identify an import by its generated batch, or by the order number
-            // when the import did not record the source file on each box.
-            return data.Boxes.GroupBy(box => String.IsNullOrEmpty(box.DispatchDigest) ? "legacy:" + box.Order : box.DispatchDigest,
+            return data.Boxes.GroupBy(box => !String.IsNullOrEmpty(box.SavedDispatchNumber) ? "number:" + box.SavedDispatchNumber
+                : !String.IsNullOrEmpty(box.DispatchDigest) ? "digest:" + box.DispatchDigest : "legacy:" + box.Order,
                 StringComparer.Ordinal).Select(dispatch => dispatch.All(box => box.Completed.HasValue));
         }
 
@@ -123,14 +131,35 @@ namespace TuichePacking
                 return new PackingState(path, (PackingData)Serializer.Deserialize(reader));
         }
 
-        internal string NextNumber()
+        internal static void PrepareNumbers(DispatchImport import, IEnumerable<PackingBox> existing)
         {
+            var numbers = new HashSet<string>(existing.Select(box => box.DispatchNumber), StringComparer.Ordinal);
+            var orders = import.Orders().ToArray();
+            var prepared = new HashSet<string>(StringComparer.Ordinal);
+            bool valid = true;
+            foreach (var order in orders)
+            {
+                string number = order.First().SavedDispatchNumber;
+                if (String.IsNullOrEmpty(number) || order.Any(box => box.SavedDispatchNumber != number)
+                    || numbers.Contains(number) || !prepared.Add(number))
+                {
+                    valid = false;
+                    break;
+                }
+            }
+            if (valid)
+                return;
+
             var stamp = DateTime.Now.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture);
-            var numbers = new HashSet<string>(data.Boxes.Select(box => box.DispatchNumber));
             string candidate = stamp;
-            for (int suffix = 2; numbers.Contains(candidate); suffix++)
-                candidate = stamp + "-" + suffix.ToString("00", CultureInfo.InvariantCulture);
-            return candidate;
+            int sequence = 1;
+            foreach (var order in orders)
+            {
+                while (!numbers.Add(candidate))
+                    candidate = stamp + "-" + (++sequence).ToString("00", CultureInfo.InvariantCulture);
+                foreach (var box in order)
+                    box.SavedDispatchNumber = candidate;
+            }
         }
 
         internal static string BoxTotals(IEnumerable<PackingBox> boxes)
@@ -147,18 +176,19 @@ namespace TuichePacking
             foreach (var box in import.Boxes)
                 if (!existing.Add(Key(box)))
                     throw new InvalidOperationException("配货单与已有箱任务重复：箱号 " + box.Label);
-            var number = import.Number ?? NextNumber();
+            PrepareNumbers(import, data.Boxes);
             foreach (var box in import.Boxes)
-            {
                 box.DispatchDigest = import.Digest;
-                box.SavedDispatchNumber = number;
-            }
+            var previousRules = data.SpecRules;
+            if (import.SpecRules != null)
+                data.SpecRules = import.SpecRules;
             data.Boxes.AddRange(import.Boxes);
             data.Imports.Add(import.Digest);
             SaveOrUndo(delegate
             {
                 data.Imports.RemoveAt(data.Imports.Count - 1);
                 data.Boxes.RemoveRange(data.Boxes.Count - import.Boxes.Count, import.Boxes.Count);
+                data.SpecRules = previousRules;
             });
             return true;
         }
@@ -262,10 +292,10 @@ namespace TuichePacking
 
         public void Complete(PackingBox box)
         {
+            if (!data.Boxes.Contains(box) || box.Items.Count == 0)
+                throw new InvalidOperationException("请选择有效的箱任务。");
             if (box.Completed.HasValue)
                 return;
-            if (box.Items.Count == 0 || box.Items.Any(item => item.Actual != item.Target))
-                throw new InvalidOperationException("每种规格均达到目标后才能完成装箱。");
             box.Completed = DateTime.UtcNow;
             SaveOrUndo(delegate { box.Completed = null; });
         }
