@@ -27,6 +27,7 @@ namespace TuichePacking
     public sealed class PackingBox
     {
         public string Order { get; set; }
+        public string DispatchDigest { get; set; }
         public string Store { get; set; }
         public string Number { get; set; }
         public int Occurrence { get; set; }
@@ -36,6 +37,17 @@ namespace TuichePacking
         public PackingBox() { Items = new List<PackingItem>(); }
         public long Actual { get { return Items.Sum(item => (long)item.Actual); } }
         public long Target { get { return Items.Sum(item => (long)item.Target); } }
+
+        internal string DispatchNumber
+        {
+            get
+            {
+                const string prefix = "配货批次 ";
+                if (!String.IsNullOrEmpty(DispatchDigest))
+                    return DispatchDigest.Substring(0, Math.Min(12, DispatchDigest.Length));
+                return Order.StartsWith(prefix, StringComparison.Ordinal) ? Order.Substring(prefix.Length) : Order;
+            }
+        }
         public string Label
         {
             get { return Occurrence <= 1 ? Number : String.Format("{0}（第 {1} 箱）", Number, Occurrence); }
@@ -61,6 +73,14 @@ namespace TuichePacking
         private readonly PackingData data;
 
         public IEnumerable<PackingBox> Boxes { get { return data.Boxes; } }
+
+        internal IEnumerable<bool> DispatchCompletion()
+        {
+            // Older saves identify an import by its generated batch, or by the order number
+            // when the import did not record the source file on each box.
+            return data.Boxes.GroupBy(box => String.IsNullOrEmpty(box.DispatchDigest) ? "legacy:" + box.Order : box.DispatchDigest,
+                StringComparer.Ordinal).Select(dispatch => dispatch.All(box => box.Completed.HasValue));
+        }
 
         public static string DefaultPath
         {
@@ -93,6 +113,8 @@ namespace TuichePacking
             foreach (var box in import.Boxes)
                 if (!existing.Add(Key(box)))
                     throw new InvalidOperationException("配货单与已有箱任务重复：箱号 " + box.Label);
+            foreach (var box in import.Boxes)
+                box.DispatchDigest = import.Digest;
             data.Boxes.AddRange(import.Boxes);
             data.Imports.Add(import.Digest);
             SaveOrUndo(delegate

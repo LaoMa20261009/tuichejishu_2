@@ -44,6 +44,7 @@
     <Compile Include="ImportDialog.cs" />
     <Compile Include="DeviceDialog.cs" />
     <Compile Include="DeviceDiscovery.cs" />
+    <Compile Include="CameraPreview.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
     <EmbeddedResource Include="lib\ExcelDataReader.dll">
       <LogicalName>TuichePacking.ExcelDataReader.dll</LogicalName>

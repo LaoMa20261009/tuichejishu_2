@@ -84,6 +84,8 @@ namespace TuichePacking
         private readonly Button findCameras = ConsoleUi.Button("自动查找 USB 相机");
         private readonly ComboBox cameraOne = List();
         private readonly ComboBox cameraTwo = List();
+        private readonly CameraPreview previewOne = new CameraPreview();
+        private readonly CameraPreview previewTwo = new CameraPreview();
         private readonly Label cameraFeedback = ConsoleUi.Label("");
         private CancellationTokenSource search;
         private bool closing;
@@ -101,7 +103,7 @@ namespace TuichePacking
             SuspendLayout();
             ConsoleUi.ConfigureForm(this);
             Text = "配置";
-            ClientSize = new Size(425, 618);
+            ClientSize = new Size(840, 700);
             StartPosition = FormStartPosition.Manual;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = MinimizeBox = false;
@@ -114,9 +116,9 @@ namespace TuichePacking
             frequency.SelectedIndex = settings.Frequency == 20 ? 0 : 1;
             tolerance.Value = settings.Tolerance;
 
-            var layout = ConsoleUi.Table(1, 6);
+            var layout = ConsoleUi.Table(1, 4);
             layout.Padding = new Padding(12);
-            foreach (int height in new[] { 37, 222, 105, 105, 65, 45 })
+            foreach (int height in new[] { 37, 222, 292, 65 })
                 layout.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
             layout.Controls.Add(ConsoleUi.Label("⚙　配置", ConsoleUi.Blue, true), 0, 0);
             var scale = ConsoleUi.Table(2, 7);
@@ -145,15 +147,19 @@ namespace TuichePacking
             scale.Controls.Add(feedback, 0, 6);
             scale.SetColumnSpan(feedback, 2);
             layout.Controls.Add(Card(scale), 0, 1);
-            layout.Controls.Add(Camera("工业相机 1（顶部主摄）", cameraOne), 0, 2);
-            layout.Controls.Add(Camera("工业相机 2（侧角辅摄）", cameraTwo), 0, 3);
+            var cameras = ConsoleUi.Table(2, 1);
+            cameras.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            cameras.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            cameras.Controls.Add(Camera("工业相机 1（顶部主摄）", cameraOne, previewOne, previewTwo), 0, 0);
+            cameras.Controls.Add(Camera("工业相机 2（侧角辅摄）", cameraTwo, previewTwo, previewOne), 1, 0);
+            layout.Controls.Add(cameras, 0, 2);
             var cameraActions = ConsoleUi.Table(1, 2);
             cameraActions.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
             cameraActions.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             findCameras.Dock = DockStyle.Fill;
             cameraActions.Controls.Add(findCameras, 0, 0);
             cameraActions.Controls.Add(cameraFeedback, 0, 1);
-            layout.Controls.Add(cameraActions, 0, 4);
+            layout.Controls.Add(cameraActions, 0, 3);
             Shown += delegate
             {
                 ConsoleUi.FitToDesktop(this);
@@ -177,13 +183,18 @@ namespace TuichePacking
             };
             var footer = ConsoleUi.Flow(save, cancel);
             footer.FlowDirection = FlowDirection.RightToLeft;
-            layout.Controls.Add(footer, 0, 5);
+            footer.Padding = new Padding(0, 0, 12, 0);
             CancelButton = cancel;
             layout.Dock = DockStyle.Top;
-            layout.Height = 603;
+            layout.Height = 640;
             var viewport = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
             viewport.Controls.Add(layout);
-            Controls.Add(viewport);
+            var shell = ConsoleUi.Table(1, 2);
+            shell.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            shell.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+            shell.Controls.Add(viewport, 0, 0);
+            shell.Controls.Add(footer, 0, 1);
+            Controls.Add(shell);
             ResumeLayout(true);
             test.Click += delegate { StartTest(); };
             findScale.Click += async delegate { await SearchScales(save); };
@@ -203,14 +214,41 @@ namespace TuichePacking
             return card;
         }
 
-        private static ConsoleCard Camera(string name, ComboBox selector)
+        private static ConsoleCard Camera(string name, ComboBox selector, CameraPreview preview, CameraPreview other)
         {
-            var body = ConsoleUi.Table(1, 3);
-            foreach (int height in new[] { 28, 34, 28 })
-                body.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
+            var body = ConsoleUi.Table(1, 4);
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 29));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 33));
+            body.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 41));
             body.Controls.Add(ConsoleUi.Label(name + "  ·  USB", ConsoleUi.Ink, true), 0, 0);
             body.Controls.Add(selector, 0, 1);
-            body.Controls.Add(ConsoleUi.Label("曝光和增益由相机驱动管理", ConsoleUi.Muted), 0, 2);
+            preview.AccessibleName = name + "实时视频预览";
+            body.Controls.Add(preview, 0, 2);
+
+            var toggle = ConsoleUi.Button("开始预览");
+            toggle.Width = 104;
+            toggle.Anchor = AnchorStyles.Left;
+            toggle.Enabled = false;
+            body.Controls.Add(toggle, 0, 3);
+            Action update = delegate
+            {
+                var selected = selector.SelectedItem as UsbCamera;
+                toggle.Enabled = selected != null && selected.Available;
+                toggle.Text = preview.PlayingCamera == null ? "开始预览" : "停止预览";
+            };
+            selector.SelectedIndexChanged += delegate { preview.Stop(); };
+            preview.PreviewChanged += delegate { update(); };
+            toggle.Click += delegate
+            {
+                var selected = selector.SelectedItem as UsbCamera;
+                if (preview.PlayingCamera != null)
+                    preview.Stop();
+                else if (selected != null && other.PlayingCamera == selected.Id)
+                    preview.Stop("此相机正在另一窗口预览，请选择另一台设备");
+                else
+                    preview.Start(selected);
+            };
             return Card(body);
         }
 
@@ -376,6 +414,8 @@ namespace TuichePacking
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
             closing = true;
+            previewOne.Stop();
+            previewTwo.Stop();
             if (search != null)
                 search.Cancel();
             EndTest();

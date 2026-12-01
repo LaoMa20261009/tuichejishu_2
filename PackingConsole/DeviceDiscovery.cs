@@ -69,6 +69,7 @@ namespace TuichePacking
         internal string Name;
         internal string PortName;
         internal string Location;
+        internal bool Available;
 
         public override string ToString()
         {
@@ -102,7 +103,7 @@ namespace TuichePacking
                             item[0].GetDisplayName(context, null, out id);
                             if (IsUsbPath(id))
                             {
-                                var camera = new UsbCamera { Id = id, Name = ReadName(item[0], context) };
+                                var camera = new UsbCamera { Id = id, Name = ReadName(item[0], context), Available = true };
                                 camera.ReadUsbLocation();
                                 result.Add(camera);
                             }

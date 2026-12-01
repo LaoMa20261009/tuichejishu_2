@@ -11,6 +11,8 @@ namespace TuichePacking
 {
     internal sealed class MainForm : Form
     {
+        private enum TaskFilter { Pending, Completed, All }
+        private const int SpecsPerPage = 5;
         private readonly PackingState state;
         private readonly FlowLayoutPanel tasks = new ConsoleFlow
         {
@@ -22,8 +24,11 @@ namespace TuichePacking
             Dock = DockStyle.Fill, WrapContents = false, AutoScroll = true, Padding = new Padding(10, 7, 8, 0)
         };
         private readonly DataGridView ledger = ConsoleUi.Grid(new LedgerGrid(), "计数序号", "记录时间", "操作动作", "变动只数", "重量变动", "累计重量");
-        private readonly Button pendingTab = ConsoleUi.Button("待作业");
-        private readonly Button doneTab = ConsoleUi.Button("已完成");
+        private readonly Button pendingTab = ConsoleUi.Button("待装箱");
+        private readonly Button doneTab = ConsoleUi.Button("已装箱");
+        private readonly Button allTab = ConsoleUi.Button("全部");
+        private readonly Button previousSpecs = ConsoleUi.Button("‹");
+        private readonly Button nextSpecs = ConsoleUi.Button("›");
         private readonly Label batchTitle = ConsoleUi.Label("");
         private readonly Label specsHelp = ConsoleUi.Label("", ConsoleUi.Muted);
         private readonly Label ledgerTitle = ConsoleUi.Label("", ConsoleUi.Green, true);
@@ -34,7 +39,6 @@ namespace TuichePacking
         private readonly DeviceTag scaleChip = new DeviceTag("电子秤");
         private readonly DeviceTag cameraOne = new DeviceTag("工业相机 1");
         private readonly DeviceTag cameraTwo = new DeviceTag("工业相机 2");
-        private readonly Label sampleStatus = new ConsoleBadge { Text = "工业电子秤未连接", ForeColor = ConsoleUi.Blue, BackColor = ConsoleUi.Tint };
         private readonly Label sampleRate = ConsoleUi.Label("", ConsoleUi.Muted);
         private readonly Label stableStatus = ConsoleUi.Label("", ConsoleUi.Muted);
         private readonly Label weight = ConsoleUi.Label("— g", ConsoleUi.Blue, true);
@@ -55,7 +59,9 @@ namespace TuichePacking
         private PackingBox currentBox;
         private PackingItem currentItem;
         private ProductSpec currentSpec;
-        private bool showingCompleted;
+        private TaskFilter taskFilter;
+        private int specPage;
+        private int renderedSpecPage = -1;
         private bool layoutScaled;
         private PackingBox specsBox;
         private PackingItem ledgerItem;
@@ -90,10 +96,12 @@ namespace TuichePacking
             shell.Controls.Add(workspace, 0, 2);
             Controls.Add(shell);
 
-            pendingTab.Click += delegate { ShowTasks(false); };
-            doneTab.Click += delegate { ShowTasks(true); };
+            pendingTab.Click += delegate { ShowTasks(TaskFilter.Pending); };
+            doneTab.Click += delegate { ShowTasks(TaskFilter.Completed); };
+            allTab.Click += delegate { ShowTasks(TaskFilter.All); };
+            previousSpecs.Click += delegate { ShowSpecPage(specPage - 1); };
+            nextSpecs.Click += delegate { ShowSpecPage(specPage + 1); };
             tasks.SizeChanged += delegate { SizeTaskCards(); };
-            specs.SizeChanged += delegate { SizeSpecCards(); };
             add.Click += delegate { Guard(delegate { Record(1, false); }); };
             remove.Click += delegate { Guard(delegate { Record(-1, false); }); };
             capture.Click += delegate { Guard(delegate { Record(0, true); }); };
@@ -164,23 +172,20 @@ namespace TuichePacking
 
         private Control BuildScaleBar()
         {
-            var layout = ConsoleUi.Table(6, 1);
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 187));
+            var layout = ConsoleUi.Table(5, 1);
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             foreach (var width in new[] { 103, 98, 139, 95 })
                 layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, width));
-            sampleStatus.Dock = DockStyle.Fill;
-            sampleStatus.Margin = new Padding(11, 12, 4, 12);
-            layout.Controls.Add(sampleStatus, 0, 0);
-            layout.Controls.Add(sampleRate, 1, 0);
-            layout.Controls.Add(ConsoleUi.Label("实时称重", ConsoleUi.Ink, true), 2, 0);
-            layout.Controls.Add(stableStatus, 3, 0);
+            sampleRate.Padding = new Padding(10, 0, 0, 0);
+            layout.Controls.Add(sampleRate, 0, 0);
+            layout.Controls.Add(ConsoleUi.Label("实时称重", ConsoleUi.Ink, true), 1, 0);
+            layout.Controls.Add(stableStatus, 2, 0);
             weight.TextAlign = ContentAlignment.MiddleCenter;
             weight.Font = ConsoleUi.WeightFont;
-            layout.Controls.Add(weight, 4, 0);
+            layout.Controls.Add(weight, 3, 0);
             tare.Anchor = AnchorStyles.None;
             tare.Width = 83;
-            layout.Controls.Add(tare, 5, 0);
+            layout.Controls.Add(tare, 4, 0);
             return Surface(layout, new Padding(0, 2, 0, 10), new Padding(10, 3, 10, 3));
         }
 
@@ -195,9 +200,10 @@ namespace TuichePacking
             var heading = ConsoleUi.Table(2, 1);
             heading.Padding = new Padding(9, 0, 7, 0);
             heading.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            heading.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 114));
+            heading.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 125));
             heading.Controls.Add(ConsoleUi.Label("▣  配货单任务列表", ConsoleUi.Ink, true), 0, 0);
-            var import = ConsoleUi.Button("＋ 导入配货单");
+            var import = ConsoleUi.Button("导入配货单");
+            import.Name = "ImportDispatch";
             ConsoleUi.Accent(import, ConsoleUi.Blue);
             import.Dock = DockStyle.Fill;
             import.Margin = new Padding(0, 5, 0, 5);
@@ -205,13 +211,14 @@ namespace TuichePacking
             heading.Controls.Add(import, 1, 0);
             layout.Controls.Add(heading, 0, 0);
 
-            var tabs = ConsoleUi.Table(2, 1);
+            var tabs = ConsoleUi.Table(3, 1);
             tabs.Padding = new Padding(8, 0, 8, 0);
-            tabs.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            tabs.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            pendingTab.Dock = doneTab.Dock = DockStyle.Fill;
+            for (int column = 0; column < 3; column++)
+                tabs.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 3));
+            pendingTab.Dock = doneTab.Dock = allTab.Dock = DockStyle.Fill;
             tabs.Controls.Add(pendingTab, 0, 0);
             tabs.Controls.Add(doneTab, 1, 0);
+            tabs.Controls.Add(allTab, 2, 0);
             layout.Controls.Add(tabs, 0, 1);
             layout.Controls.Add(tasks, 0, 2);
             totals.BackColor = ConsoleUi.Tint;
@@ -229,16 +236,25 @@ namespace TuichePacking
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 57));
 
-            var batch = ConsoleUi.Table(2, 1);
+            var batch = ConsoleUi.Table(4, 1);
             batch.Padding = new Padding(8, 0, 8, 0);
             batch.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 254));
             batch.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            batch.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            batch.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             batchTitle.BackColor = ConsoleUi.Blue;
             batchTitle.ForeColor = Color.White;
             batchTitle.Padding = new Padding(9, 0, 6, 0);
             batchTitle.Margin = new Padding(3, 7, 8, 7);
             batch.Controls.Add(batchTitle, 0, 0);
             batch.Controls.Add(specsHelp, 1, 0);
+            previousSpecs.Width = nextSpecs.Width = 29;
+            previousSpecs.Height = nextSpecs.Height = 30;
+            previousSpecs.Anchor = nextSpecs.Anchor = AnchorStyles.None;
+            previousSpecs.AccessibleName = "上一组规格";
+            nextSpecs.AccessibleName = "下一组规格";
+            batch.Controls.Add(previousSpecs, 2, 0);
+            batch.Controls.Add(nextSpecs, 3, 0);
             layout.Controls.Add(batch, 0, 0);
             specs.BackColor = ConsoleUi.Canvas;
             layout.Controls.Add(specs, 0, 1);
@@ -248,17 +264,31 @@ namespace TuichePacking
             ledgerTitle.Margin = Padding.Empty;
             layout.Controls.Add(ledgerTitle, 0, 2);
             ledger.Margin = Padding.Empty;
+            ledger.RowTemplate.Height = 86;
+            ledger.ScrollBars = ScrollBars.Vertical;
+            ledger.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleLeft;
+            ledger.ColumnHeadersDefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleLeft;
+            ledger.DefaultCellStyle.Padding = ledger.ColumnHeadersDefaultCellStyle.Padding = new Padding(9, 0, 3, 0);
             layout.Controls.Add(ledger, 0, 3);
 
-            var countBar = ConsoleUi.Table(2, 1);
-            countBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 363));
+            var countBar = ConsoleUi.Table(3, 1);
+            countBar.BackColor = ConsoleUi.Canvas;
+            countBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 312));
+            countBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 103));
             countBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            var countLabel = new Label { Text = "变动只数", ForeColor = ConsoleUi.Muted, Width = 57, Height = 33, TextAlign = ContentAlignment.MiddleLeft };
+            var countLabel = ConsoleUi.Label("模拟存放  数量", ConsoleUi.Ink, true);
+            countLabel.Dock = DockStyle.None;
+            countLabel.Width = 97;
+            countLabel.Height = 33;
+            quantity.AccessibleName = "模拟数量";
             quantity.Margin = new Padding(1, 9, 3, 2);
-            add.Width = remove.Width = 55;
-            capture.Width = 76;
-            countBar.Controls.Add(ConsoleUi.Flow(countLabel, quantity, add, remove, capture), 0, 0);
-            countBar.Controls.Add(status, 1, 0);
+            add.Width = remove.Width = 54;
+            ConsoleUi.Accent(add, ConsoleUi.Blue);
+            capture.Width = 88;
+            capture.Anchor = AnchorStyles.Left;
+            countBar.Controls.Add(ConsoleUi.Flow(countLabel, quantity, add, remove), 0, 0);
+            countBar.Controls.Add(capture, 1, 0);
+            countBar.Controls.Add(status, 2, 0);
             status.MouseEnter += delegate { tips.SetToolTip(status, status.Text); };
             layout.Controls.Add(countBar, 0, 4);
 
@@ -291,18 +321,26 @@ namespace TuichePacking
 
         private readonly ToolTip tips = new ToolTip();
 
-        private void ShowTasks(bool onlyComplete)
+        private void ShowTasks(TaskFilter filter)
         {
-            if (showingCompleted != onlyComplete)
-            {
-                showingCompleted = onlyComplete;
-                Render();
-            }
+            if (taskFilter == filter)
+                return;
+            taskFilter = filter;
+            Render();
+        }
+
+        private void ShowSpecPage(int page)
+        {
+            if (currentBox == null || page < 0 || page * SpecsPerPage >= currentBox.Items.Count)
+                return;
+            Choose(currentBox, currentBox.Items[page * SpecsPerPage]);
+            RenderWork();
         }
 
         private void Render()
         {
-            var visible = state.Boxes.Where(box => box.Completed.HasValue == showingCompleted).ToArray();
+            var visible = state.Boxes.Where(box => taskFilter == TaskFilter.All ||
+                box.Completed.HasValue == (taskFilter == TaskFilter.Completed)).ToArray();
             if (!visible.Contains(currentBox))
                 Choose(visible.FirstOrDefault(), null);
             tasks.SuspendLayout();
@@ -336,21 +374,24 @@ namespace TuichePacking
                 if (emptyTasks != null)
                 {
                     emptyTasks.Visible = visible.Length == 0;
-                    emptyTasks.Text = showingCompleted ? "暂无已完成箱任务" : "暂无待作业任务，请导入配货单";
+                    emptyTasks.Text = taskFilter == TaskFilter.Completed ? "暂无已装箱任务"
+                        : taskFilter == TaskFilter.Pending ? "暂无待装箱任务" : "暂无配货任务，请导入配货单";
                 }
                 SizeTaskCards();
             }
             finally { tasks.ResumeLayout(); }
-            var completed = state.Boxes.Count(box => box.Completed.HasValue);
-            StyleTab(pendingTab, "待作业 (" + (state.Boxes.Count() - completed) + ")", !showingCompleted);
-            StyleTab(doneTab, "已完成 (" + completed + ")", showingCompleted);
-            totals.Text = String.Format("总配货任务  {0} 箱 / {1} 只", state.Boxes.Count(), state.Boxes.Sum(box => box.Target));
+            StyleTab(pendingTab, taskFilter == TaskFilter.Pending);
+            StyleTab(doneTab, taskFilter == TaskFilter.Completed);
+            StyleTab(allTab, taskFilter == TaskFilter.All);
+            var dispatches = state.DispatchCompletion().ToArray();
+            var completed = dispatches.Count(isComplete => isComplete);
+            totals.Text = String.Format("总配货任务  {0} 单    待装箱  {1}    已装箱  {2}",
+                dispatches.Length, dispatches.Length - completed, completed);
             RenderWork();
         }
 
-        private static void StyleTab(Button button, string title, bool active)
+        private static void StyleTab(Button button, bool active)
         {
-            button.Text = title;
             if (active)
                 ConsoleUi.Accent(button, ConsoleUi.Blue);
             else
@@ -373,18 +414,6 @@ namespace TuichePacking
                 card.Width = Math.Max(200, tasks.ClientSize.Width - tasks.Padding.Horizontal - SystemInformation.VerticalScrollBarWidth - 3);
         }
 
-        private void SizeSpecCards()
-        {
-            var count = specs.Controls.Count;
-            if (count == 0)
-                return;
-            var width = (specs.ClientSize.Width - specs.Padding.Horizontal) / Math.Min(count, 3)
-                - specs.Controls[0].Margin.Horizontal;
-            var minimum = (int)Math.Round(185 * LayoutDpi.Width / 96);
-            foreach (Control card in specs.Controls)
-                card.Width = Math.Max(minimum, width);
-        }
-
         private SizeF LayoutDpi
         {
             get { return layoutScaled ? CurrentAutoScaleDimensions : new SizeF(96, 96); }
@@ -399,88 +428,62 @@ namespace TuichePacking
 
         private ConsoleCard TaskCard(PackingBox box)
         {
-            var active = box == currentBox;
-            var parts = box.Items.Take(5).ToArray();
+            var parts = box.Items.Take(SpecsPerPage).ToArray();
+            bool more = box.Items.Count > parts.Length;
             var card = new ConsoleCard
             {
-                Padding = new Padding(10, 5, 10, 5), Margin = new Padding(0, 0, 0, 8),
-                Height = 123 + 25 * parts.Length + (box.Items.Count > parts.Length ? 25 : 0),
-                Outline = active ? ConsoleUi.Blue : ConsoleUi.Line
+                Padding = new Padding(10, 6, 10, 6), Margin = new Padding(0, 0, 0, 8),
+                Height = 106 + 26 * (parts.Length + (more ? 1 : 0)),
+                Outline = box == currentBox ? ConsoleUi.Blue : ConsoleUi.Line
             };
-            var layout = ConsoleUi.Table(1, 4 + parts.Length + (box.Items.Count > parts.Length ? 1 : 0));
-            foreach (var size in new[] { 34, 25, 25 })
-                layout.RowStyles.Add(new RowStyle(SizeType.Absolute, size));
-            for (var index = 0; index < parts.Length + (box.Items.Count > parts.Length ? 1 : 0); index++)
-                layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 25));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 29));
-            var top = ConsoleUi.Table(2, 1);
-            top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            top.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 63));
-            var heading = ConsoleUi.Label(box.Store, ConsoleUi.Ink, true);
+            var body = ConsoleUi.Table(1, 3 + parts.Length + (more ? 1 : 0));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+            for (int i = 0; i < parts.Length + (more ? 1 : 0); i++)
+                body.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 31));
+
+            var store = ConsoleUi.Label(box.Store, ConsoleUi.Ink, true);
+            var batch = ConsoleUi.Label("批次 " + box.DispatchNumber, ConsoleUi.Muted);
+            SetCardTooltip(store, box.Store);
+            SetCardTooltip(batch, "配货批次 " + box.DispatchNumber + "  ·  " + box.Order);
+            body.Controls.Add(TaskLine(store, batch, 132), 0, 0);
+
+            var quantityLabel = ConsoleUi.Label("规格 " + box.Items.Count + " 种", ConsoleUi.Muted);
             var boxBadge = new ConsoleBadge
             {
                 Text = "箱号 " + box.Label, ForeColor = ConsoleUi.Blue, BackColor = ConsoleUi.Tint,
-                Margin = new Padding(1, 4, 6, 4), Dock = DockStyle.Fill
+                Margin = new Padding(3, 3, 3, 3), Dock = DockStyle.Fill
             };
-            var nameRow = ConsoleUi.Table(2, 1);
-            nameRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 113));
-            nameRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            nameRow.Controls.Add(boxBadge, 0, 0);
-            nameRow.Controls.Add(heading, 1, 0);
             SetCardTooltip(boxBadge, boxBadge.Text);
-            SetCardTooltip(heading, box.Store);
-            top.Controls.Add(nameRow, 0, 0);
-            var mark = new ConsoleBadge { Dock = DockStyle.Fill, Margin = new Padding(1, 5, 1, 5) };
-            top.Controls.Add(mark, 1, 0);
-            layout.Controls.Add(top, 0, 0);
-            var order = ConsoleUi.Label(box.Order.StartsWith("配货批次 ", StringComparison.Ordinal)
-                ? box.Order : "订单编号  " + box.Order, ConsoleUi.Muted);
-            SetCardTooltip(order, order.Text);
-            layout.Controls.Add(order, 0, 1);
-            var targetRow = ConsoleUi.Table(2, 1);
-            targetRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            targetRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            targetRow.Controls.Add(ConsoleUi.Label((box.Items.Count == 1 ? "单一规格" : "混装规格")
-                + "  " + box.Items.Count + " 种", ConsoleUi.Muted), 0, 0);
-            var target = ConsoleUi.Label("目标总计  " + box.Target + " 只", ConsoleUi.Ink, true);
-            target.TextAlign = ContentAlignment.MiddleRight;
-            targetRow.Controls.Add(target, 1, 0);
-            layout.Controls.Add(targetRow, 0, 2);
-            var row = 3;
-            foreach (var part in parts)
+            body.Controls.Add(TaskLine(quantityLabel, boxBadge, 121), 0, 1);
+
+            int row = 2;
+            foreach (var item in parts)
             {
-                var spec = ProductSpec.From(part.Product);
-                var pair = ConsoleUi.Table(2, 1);
-                pair.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-                pair.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 72));
-                pair.Controls.Add(ConsoleUi.Label("●  " + spec.ShortName, SpecColor(spec)), 0, 0);
-                var count = ConsoleUi.Label(part.Target + " 只");
-                count.TextAlign = ContentAlignment.MiddleRight;
-                pair.Controls.Add(count, 1, 0);
-                layout.Controls.Add(pair, 0, row++);
+                var spec = ProductSpec.From(item.Product);
+                var descriptor = ConsoleUi.Label((spec.Rope.Length == 0 ? "未标绳色" : spec.Rope) + " · " + spec.Details, SpecColor(spec));
+                SetCardTooltip(descriptor, item.Product);
+                body.Controls.Add(TaskLine(descriptor, ConsoleUi.Label(item.Target + " 只", ConsoleUi.Ink, true), 60), 0, row++);
             }
-            if (box.Items.Count > parts.Length)
-                layout.Controls.Add(ConsoleUi.Label("另有 " + (box.Items.Count - parts.Length) + " 种规格，请查看右侧"), 0, row++);
+            if (more)
+                body.Controls.Add(ConsoleUi.Label("另有 " + (box.Items.Count - parts.Length) + " 种规格，可在右侧切换查看"), 0, row++);
             var taskProgress = new ConsoleBadge
             {
                 Dock = DockStyle.Fill, BackColor = ConsoleUi.Tint, ForeColor = ConsoleUi.Blue,
-                TextAlign = ContentAlignment.MiddleLeft, Alignment = TextFormatFlags.Left,
-                Margin = new Padding(0, 3, 0, 0)
+                Alignment = TextFormatFlags.Left, Margin = new Padding(0, 3, 0, 0)
             };
-            layout.Controls.Add(taskProgress, 0, row);
-            card.Controls.Add(layout);
+            body.Controls.Add(taskProgress, 0, row);
+            card.Controls.Add(body);
             card.UpdateContent = delegate
             {
                 bool selected = box == currentBox;
                 card.SetOutline(selected ? ConsoleUi.Blue : ConsoleUi.Line);
                 boxBadge.BackColor = selected ? ConsoleUi.Blue : ConsoleUi.Tint;
                 boxBadge.ForeColor = selected ? Color.White : ConsoleUi.Blue;
-                mark.Text = box.Completed.HasValue ? "已完成" : selected || box.Actual > 0 ? "作业中" : "待装箱";
-                mark.ForeColor = box.Completed.HasValue || selected ? ConsoleUi.Green : ConsoleUi.Muted;
-                mark.BackColor = selected ? ConsoleUi.Mint : ConsoleUi.Tint;
                 taskProgress.BackColor = box.Completed.HasValue ? ConsoleUi.Mint : ConsoleUi.Tint;
                 taskProgress.ForeColor = box.Completed.HasValue ? ConsoleUi.Green : ConsoleUi.Blue;
-                taskProgress.Text = String.Format("已装  {0} / {1} 只  ({2})", box.Actual, box.Target, Percent(box.Actual, box.Target));
+                taskProgress.Text = String.Format("已装  {0} / {1} 只   ({2})", box.Actual, box.Target, Percent(box.Actual, box.Target));
             };
             MakeSelectable(card, "箱号 " + box.Label + " " + box.Store, delegate
             {
@@ -494,9 +497,22 @@ namespace TuichePacking
             return card;
         }
 
+        private static Control TaskLine(Control left, Control right, int rightWidth)
+        {
+            var line = ConsoleUi.Table(2, 1);
+            line.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            line.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, rightWidth));
+            var rightLabel = right as Label;
+            if (rightLabel != null)
+                rightLabel.TextAlign = ContentAlignment.MiddleRight;
+            line.Controls.Add(left, 0, 0);
+            line.Controls.Add(right, 1, 0);
+            return line;
+        }
+
         private void RenderWork()
         {
-            if (specsBox != currentBox)
+            if (specsBox != currentBox || renderedSpecPage != specPage)
             {
                 specs.SuspendLayout();
                 try
@@ -504,15 +520,16 @@ namespace TuichePacking
                     ReplaceCards(specs);
                     specCards.Clear();
                     specsBox = currentBox;
+                    renderedSpecPage = specPage;
                     if (currentBox != null)
-                        foreach (var item in currentBox.Items)
+                        foreach (var item in currentBox.Items.Skip(specPage * SpecsPerPage).Take(SpecsPerPage))
                         {
                             var card = SpecCard(item);
                             ScaleNewControl(card);
                             specCards.Add(item, card);
                             specs.Controls.Add(card);
                         }
-                    SizeSpecCards();
+                    specs.AutoScrollPosition = Point.Empty;
                 }
                 finally { specs.ResumeLayout(); }
             }
@@ -520,66 +537,59 @@ namespace TuichePacking
                 card.UpdateContent();
             batchTitle.Text = currentBox == null ? "▤  配货单号　—"
                 : (currentBox.Order.StartsWith("配货批次 ", StringComparison.Ordinal) ? "▤  " : "▤  配货单号  ") + currentBox.Order;
-            specsHelp.Text = currentBox == null ? "导入后选择箱任务" : "点击规格卡切换装箱流水　·　共 " + currentBox.Items.Count + " 规格";
+            int count = currentBox == null ? 0 : currentBox.Items.Count;
+            previousSpecs.Visible = nextSpecs.Visible = count > SpecsPerPage;
+            previousSpecs.Enabled = specPage > 0;
+            nextSpecs.Enabled = (specPage + 1) * SpecsPerPage < count;
+            specsHelp.Text = count == 0 ? "导入后选择箱任务" : "共 " + count + " 种规格"
+                + (count > SpecsPerPage ? "   ·   第 " + (specPage + 1) + " / "
+                + ((count - 1) / SpecsPerPage + 1) + " 组" : "   ·   点击切换装箱流水");
             RenderLedger();
         }
 
         private ConsoleCard SpecCard(PackingItem item)
         {
             var spec = ProductSpec.From(item.Product);
-            var active = item == currentItem;
             var color = SpecColor(spec);
             var card = new ConsoleCard
             {
-                Height = 73, Margin = new Padding(0, active ? 2 : 7, 8, 0),
-                Padding = new Padding(7, 2, 7, 2),
-                Outline = active ? color : ConsoleUi.Line,
-                BackColor = active ? (color == ConsoleUi.Green ? ConsoleUi.Mint : ConsoleUi.Tint) : Color.White
+                Width = 174, Height = 72, Margin = new Padding(0, 5, 1, 0),
+                Padding = new Padding(4, 4, 4, 4)
             };
-            var layout = ConsoleUi.Table(3, 2);
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 43));
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 85));
-            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 52));
-            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 48));
-            var rope = ConsoleUi.Label(spec.Rope.Length == 0 ? "规格" : spec.Rope, color, true);
-            rope.TextAlign = ContentAlignment.MiddleCenter;
-            rope.BackColor = color == ConsoleUi.Red ? ConsoleUi.Rose : color == ConsoleUi.Green ? ConsoleUi.Mint : ConsoleUi.Tint;
-            rope.Margin = new Padding(0, 14, 3, 14);
-            layout.Controls.Add(rope, 0, 0);
-            layout.SetRowSpan(rope, 2);
-            var name = ConsoleUi.Label(spec.RuleName + " · " + spec.Name, active ? color : ConsoleUi.Ink, true);
-            layout.Controls.Add(name, 1, 0);
-            SetCardTooltip(name, item.Product);
-            layout.Controls.Add(ConsoleUi.Label(spec.HasRange
-                ? String.Format("标准  {0:0.##}–{1:0.##} g", spec.Minimum, spec.Maximum) : "重量标准未填写", ConsoleUi.Muted), 1, 1);
-            var count = ConsoleUi.Label(item.Actual + " / " + item.Target + " 只", active ? color : ConsoleUi.Ink, true);
+            var body = ConsoleUi.Table(1, 2);
+            body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            body.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+            body.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+            var rope = ConsoleUi.Label((spec.Rope.Length == 0 ? "未标绳色" : spec.Rope) + " · " + item.Target + "只",
+                color, true);
+            var detail = ConsoleUi.Label(spec.Details, ConsoleUi.Muted);
+            detail.Font = ConsoleUi.CompactFont;
+            SetCardTooltip(detail, item.Product);
+            var count = ConsoleUi.Label("", ConsoleUi.Ink, true);
             count.TextAlign = ContentAlignment.MiddleRight;
-            layout.Controls.Add(count, 2, 0);
-            var left = item.Target - item.Actual;
-            var mark = ConsoleUi.Label(left == 0 ? "✓ 已装齐" : item.Actual == 0 ? "待装箱" : "还差 " + left + " 只",
-                left == 0 || active ? ConsoleUi.Green : ConsoleUi.Muted);
-            mark.TextAlign = ContentAlignment.MiddleRight;
-            layout.Controls.Add(mark, 2, 1);
-            card.Controls.Add(layout);
+            var mark = new ConsoleBadge { Dock = DockStyle.Fill, Margin = new Padding(0, 3, 0, 3) };
+            mark.Font = ConsoleUi.CompactFont;
+            body.Controls.Add(TaskLine(rope, count, 54), 0, 0);
+            body.Controls.Add(TaskLine(detail, mark, 45), 0, 1);
+            card.Controls.Add(body);
             card.UpdateContent = delegate
             {
                 bool selected = currentItem == item;
+                bool full = item.Actual == item.Target;
                 card.SetOutline(selected ? color : ConsoleUi.Line);
                 card.BackColor = selected ? (color == ConsoleUi.Green ? ConsoleUi.Mint : ConsoleUi.Tint) : Color.White;
-                name.ForeColor = count.ForeColor = selected ? color : ConsoleUi.Ink;
-                count.Text = item.Actual + " / " + item.Target + " 只";
-                int remaining = item.Target - item.Actual;
-                mark.Text = remaining == 0 ? "✓ 已装齐" : item.Actual == 0 ? "待装箱" : "还差 " + remaining + " 只";
-                mark.ForeColor = remaining == 0 || selected ? ConsoleUi.Green : ConsoleUi.Muted;
+                count.ForeColor = selected ? color : ConsoleUi.Ink;
+                count.Text = item.Actual + "/" + item.Target;
+                mark.Text = full ? "已完成" : item.Actual == 0 ? "待装箱" : "装箱中";
+                mark.ForeColor = full ? ConsoleUi.Green : item.Actual > 0 ? ConsoleUi.Blue : ConsoleUi.Muted;
+                mark.BackColor = full ? ConsoleUi.Mint : ConsoleUi.Tint;
             };
             MakeSelectable(card, item.Product, delegate
             {
-                if (currentItem != item)
-                {
-                    Choose(currentBox, item);
-                    RenderWork();
-                }
+                if (currentItem == item)
+                    return;
+                Choose(currentBox, item);
+                RenderWork();
             });
             return card;
         }
@@ -626,6 +636,7 @@ namespace TuichePacking
                 baseline = null;
             currentBox = box;
             currentItem = item;
+            specPage = item == null ? 0 : Math.Max(0, box.Items.IndexOf(item)) / SpecsPerPage;
             currentSpec = item == null ? null : ProductSpec.From(item.Product);
         }
 
@@ -718,7 +729,7 @@ namespace TuichePacking
                     Choose(dialog.Batch.Boxes[0], null);
                 if (imported)
                 {
-                    showingCompleted = false;
+                    taskFilter = TaskFilter.Pending;
                     Render();
                 }
             }
@@ -896,7 +907,6 @@ namespace TuichePacking
             bool live = scale.Online && port != null;
             scaleChip.SetConnection(port == null ? "" : port.PortName,
                 live ? "● 在线" : port == null ? "未连接" : "等待", live);
-            sampleStatus.Text = port == null ? "○  工业电子秤未连接" : "●  工业电子秤联机采集";
             sampleRate.Text = port == null ? "" : "读取频率  " + settings.Frequency + " Hz";
             stableStatus.Text = scale.Stable ? "● 称重稳定" : scale.Online ? "○ 重量波动" : "○ 无数据";
             stableStatus.ForeColor = scale.Stable ? ConsoleUi.Green : ConsoleUi.Muted;

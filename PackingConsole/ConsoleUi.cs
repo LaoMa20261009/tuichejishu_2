@@ -21,6 +21,7 @@ namespace TuichePacking
 
         private static readonly FontFamily InterfaceFamily = SelectFontFamily();
         internal static readonly Font BodyFont = new Font(InterfaceFamily, 9f, FontStyle.Regular);
+        internal static readonly Font CompactFont = new Font(InterfaceFamily, 8.25f, FontStyle.Regular);
         internal static readonly Font BoldFont = new Font(InterfaceFamily, 9f, FontStyle.Bold);
         internal static readonly Font TitleFont = new Font(InterfaceFamily, 15f, FontStyle.Bold);
         internal static readonly Font WeightFont = new Font(InterfaceFamily, 23f, FontStyle.Bold);
@@ -263,9 +264,9 @@ namespace TuichePacking
             var tint = correction ? Color.FromArgb(247, 213, 213)
                 : e.ColumnIndex == 0 ? ConsoleUi.Line : ConsoleUi.Mint;
             var size = TextRenderer.MeasureText(e.Graphics, value, ConsoleUi.BoldFont);
-            var width = Math.Max(1, Math.Min(size.Width + ConsoleUi.Px(e.Graphics, 9), e.CellBounds.Width - ConsoleUi.Px(e.Graphics, 8)));
+            var width = Math.Max(1, Math.Min(size.Width + ConsoleUi.Px(e.Graphics, 9), e.CellBounds.Width - e.CellStyle.Padding.Horizontal));
             var height = Math.Min(ConsoleUi.Px(e.Graphics, 25), e.CellBounds.Height - 4);
-            var chip = new Rectangle(e.CellBounds.X + (e.CellBounds.Width - width) / 2,
+            var chip = new Rectangle(e.CellBounds.X + e.CellStyle.Padding.Left,
                 e.CellBounds.Y + (e.CellBounds.Height - height) / 2, width, height);
             using (var path = ConsoleUi.Rounded(chip, ConsoleUi.Px(e.Graphics, 8)))
             using (var brush = new SolidBrush(tint))
@@ -276,7 +277,7 @@ namespace TuichePacking
                 e.Graphics.SmoothingMode = mode;
             }
             TextRenderer.DrawText(e.Graphics, value, ConsoleUi.BoldFont, chip, text,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
             e.Handled = true;
         }
     }
