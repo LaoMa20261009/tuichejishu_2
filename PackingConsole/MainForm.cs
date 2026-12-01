@@ -71,7 +71,7 @@ namespace TuichePacking
         internal MainForm(PackingState state)
         {
             this.state = state;
-            Text = "螃蟹装箱计数系统 2.6";
+            Text = "螃蟹装箱计数系统 2.7";
             SuspendLayout();
             ConsoleUi.ConfigureForm(this);
             StartPosition = FormStartPosition.CenterScreen;
@@ -825,10 +825,8 @@ namespace TuichePacking
         private void Configure()
         {
             using (var dialog = new DeviceDialog(settings,
-                choice => port != null && settings.Port == choice.Port && settings.Baud == choice.Baud
-                    ? scale.Online && scale.Reported != null ? "收到数据 · " + scale.Reported.Describe()
-                        : "COM 已打开，等待有效称重帧。"
-                    : null, () => port == null ? "" : port.PortName, Tare, scale.Stable))
+                choice => port != null && port.IsOpen && settings.SameScale(choice) ? port : null,
+                () => port == null ? "" : port.PortName, Tare, scale.Stable))
             {
                 var area = Screen.FromControl(this).WorkingArea;
                 dialog.Location = new Point(Math.Max(area.Left, Math.Min(Right - dialog.Width - 12, area.Right - dialog.Width)),
@@ -884,7 +882,7 @@ namespace TuichePacking
 
         private void ApplySettings(DeviceSettings next, bool save)
         {
-            bool reuse = port != null && port.IsOpen && port.PortName == next.Port && port.BaudRate == next.Baud;
+            bool reuse = port != null && port.IsOpen && settings.SameScale(next);
             var previous = settings;
             if (!reuse)
                 Disconnect();
@@ -968,7 +966,8 @@ namespace TuichePacking
                 live ? "● 在线" : port == null ? "未连接" : "等待", live);
             sampleRate.Text = port == null ? "" : live && scale.Reported != null
                 ? scale.Reported.FormatName + (scale.HasWeight ? "" : "  ·  " + scale.Reported.Fault)
-                : "已打开 " + port.PortName + " / " + port.BaudRate + "，等待称重帧";
+                : port.ReceivedBytes == 0 ? port.PortName + " 已打开，等待秤返回数据"
+                    : port.PortName + " 已收 " + port.ReceivedBytes + " 字节，等待有效称重帧";
             stableStatus.Text = scale.Stable ? "● 称重稳定" : scale.HasWeight ? "○ 重量波动" : live ? "○ 秤状态异常" : "○ 无数据";
             stableStatus.ForeColor = scale.Stable ? ConsoleUi.Green : live && !scale.HasWeight ? ConsoleUi.Red : ConsoleUi.Muted;
             weight.Text = scale.HasWeight ? (scale.Value - (baseline ?? 0)).ToString("0.0#", CultureInfo.CurrentCulture) + " g" : "— g";

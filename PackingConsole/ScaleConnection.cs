@@ -7,6 +7,7 @@ using System.Text;
 namespace TuichePacking
 {
     internal enum ScaleFormat { Unknown, PlainText, Cas, DigitOpBox }
+    internal enum ScaleMode { Auto, CasActive, CasPassive, DigitOpBox }
 
     internal sealed class ScaleSample
     {
@@ -244,17 +245,21 @@ namespace TuichePacking
         private static readonly byte[] Enq = { 0x05 };
         private static readonly byte[] ReadDigitWeight = { 0xAB, 0, 0, 0, 0, 0x80, 2, 0, 0, 0, 0, 0, 0x2D };
         private DateTime nextRequest;
+        private readonly ScaleMode mode;
         private ScaleFormat format;
         private int discoveryStep;
         private bool awaitingAck, useHandshake;
 
-        internal ScalePolling(DateTime opened)
+        internal ScalePolling(DateTime opened, ScaleMode mode = ScaleMode.Auto)
         {
+            this.mode = mode;
             nextRequest = opened.AddMilliseconds(350);
         }
 
         internal byte[] Next(DateTime now, List<ScaleSample> samples, bool ack)
         {
+            if (mode == ScaleMode.CasActive)
+                return null;
             if (samples.Count > 0)
             {
                 format = samples[samples.Count - 1].Format;
@@ -270,18 +275,18 @@ namespace TuichePacking
                 nextRequest = now.AddMilliseconds(400);
                 return Dc1;
             }
-            if (now < nextRequest || format == ScaleFormat.PlainText)
+            if (now < nextRequest || (mode == ScaleMode.Auto && format == ScaleFormat.PlainText))
                 return null;
 
-            if (format == ScaleFormat.DigitOpBox)
+            if (mode == ScaleMode.DigitOpBox || (mode == ScaleMode.Auto && format == ScaleFormat.DigitOpBox))
             {
                 nextRequest = now.AddMilliseconds(250);
                 return ReadDigitWeight;
             }
 
             var step = discoveryStep++;
-            bool knownCas = format == ScaleFormat.Cas;
-            if ((!knownCas && step % 3 == 2) || (knownCas && step >= 6 && step % 3 == 2))
+            bool knownCas = format == ScaleFormat.Cas || mode == ScaleMode.CasPassive;
+            if (mode == ScaleMode.Auto && step % 3 == 2 && (!knownCas || step >= 6))
             {
                 nextRequest = now.AddMilliseconds(500);
                 awaitingAck = false;
@@ -296,29 +301,61 @@ namespace TuichePacking
     internal sealed class ScaleConnection : IDisposable
     {
         private readonly SerialPort serial;
+        private readonly bool dtrEnabled, rtsEnabled;
+        private readonly ScaleMode mode;
         private readonly ScaleFrameDecoder decoder = new ScaleFrameDecoder();
         private readonly ScalePolling polling;
         private readonly byte[] buffer = new byte[4096];
+        private readonly Queue<byte> tail = new Queue<byte>();
 
         internal string PortName { get { return serial.PortName; } }
         internal int BaudRate { get { return serial.BaudRate; } }
         internal bool IsOpen { get { return serial.IsOpen; } }
         internal ScaleSample LastSample { get; private set; }
+        internal long FrameCount { get; private set; }
+        internal long ReceivedBytes { get; private set; }
+        internal long RequestCount { get; private set; }
 
-        internal ScaleConnection(SerialPort serial)
+        internal ScaleConnection(SerialPort serial, ScaleMode mode = ScaleMode.Auto)
         {
             this.serial = serial;
-            polling = new ScalePolling(DateTime.UtcNow);
+            this.mode = mode;
+            dtrEnabled = serial.DtrEnable;
+            rtsEnabled = serial.RtsEnable;
+            polling = new ScalePolling(DateTime.UtcNow, mode);
+        }
+
+        internal string Diagnostics()
+        {
+            return String.Format("{0} / {1} / 8N1   {2}   DTR={3} RTS={4}   请求 {5} 次   收到 {6} 字节   识别 {7} 帧",
+                PortName, BaudRate, mode, dtrEnabled ? "开" : "关", rtsEnabled ? "开" : "关",
+                RequestCount, ReceivedBytes, FrameCount);
+        }
+
+        internal string RecentBytes()
+        {
+            return tail.Count == 0 ? "无" : BitConverter.ToString(tail.ToArray()).Replace('-', ' ');
         }
 
         internal List<ScaleSample> Read()
         {
             int waiting = Math.Min(buffer.Length, serial.BytesToRead);
             int length = waiting > 0 ? serial.Read(buffer, 0, waiting) : 0;
+            ReceivedBytes += length;
+            for (int i = Math.Max(0, length - 64); i < length; i++)
+            {
+                if (tail.Count == 64)
+                    tail.Dequeue();
+                tail.Enqueue(buffer[i]);
+            }
             var samples = decoder.Read(buffer, length);
+            FrameCount += samples.Count;
             var request = polling.Next(DateTime.UtcNow, samples, decoder.SawAcknowledge);
             if (request != null)
+            {
                 serial.Write(request, 0, request.Length);
+                RequestCount++;
+            }
             if (samples.Count > 0)
                 LastSample = samples[samples.Count - 1];
             return samples;

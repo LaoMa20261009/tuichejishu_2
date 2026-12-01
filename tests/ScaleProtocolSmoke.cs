@@ -78,6 +78,16 @@ internal static class ScaleProtocolSmoke
         polling = new ScalePolling(start);
         Check(polling.Next(start.AddMilliseconds(100), new List<ScaleSample> { binary }, false) == null, "streaming frame suppresses poll");
         Check(polling.Next(start.AddMilliseconds(350), none, false).SequenceEqual(Hex("ab00000000800200000000002d")), "binary polling");
+        var activeOnly = new ScalePolling(start, ScaleMode.CasActive);
+        Check(activeOnly.Next(start.AddSeconds(10), none, false) == null, "CAS active mode does not send prompts");
+        var casOnly = new ScalePolling(start, ScaleMode.CasPassive);
+        Check(casOnly.Next(start.AddMilliseconds(350), none, false).SequenceEqual(Hex("11")), "CAS passive starts with DC1");
+        Check(casOnly.Next(start.AddMilliseconds(850), none, false).SequenceEqual(Hex("05")), "CAS passive tries ENQ");
+        Check(casOnly.Next(start.AddMilliseconds(1350), none, false).SequenceEqual(Hex("11")), "CAS passive does not send binary requests");
+        var digitOnly = new ScalePolling(start, ScaleMode.DigitOpBox);
+        Check(digitOnly.Next(start.AddMilliseconds(350), none, false).SequenceEqual(Hex("ab00000000800200000000002d")),
+            "DigitOpBox mode reads immediately with its own command");
+
         Console.WriteLine("OS2 CAS and DigitOpBox parsing, weight conversion, status, text compatibility and read-only polling passed.");
     }
 }

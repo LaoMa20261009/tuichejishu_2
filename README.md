@@ -4,7 +4,7 @@ C# WinForms 上位机。操作员导入配货单后，按箱和商品规格登�
 
 ## Windows 运行与 Visual Studio 2012 开发
 
-- 双击下载包中的 TuichePacking-2.6.exe 即可打开桌面窗口。窗口标题显示版本号。需 .NET Framework 4.5 或兼容的更高 4.x 版本，Windows 10/11 通常已经包含相应运行时。
+- 双击下载包中的 TuichePacking-2.7.exe 即可打开桌面窗口。窗口标题显示版本号。需 .NET Framework 4.5 或兼容的更高 4.x 版本，Windows 10/11 通常已经包含相应运行时。
 - Visual Studio 2012 中打开仓库根目录的 TuichePacking.sln，选择「生成解决方案」或按 F5。项目使用传统 csproj、C# 5 和 .NET Framework 4.5。
 - Release 输出为 PackingConsole/bin/Release/TuichePacking.exe。ExcelDataReader 3.6.0 存在仓库中并嵌入 EXE，可离线编译，分发时只需 EXE。许可证在 PackingConsole/lib/ExcelDataReader-LICENSE.txt。
 
@@ -19,8 +19,8 @@ C# WinForms 上位机。操作员导入配货单后，按箱和商品规格登�
 ## 顶尖 OS2 / PBX 电子秤
 
 1. 接好秤与 CH341 USB 转串口线。在 Windows「设备管理器 → 端口（COM 和 LPT）」查看设备对应的 COM 号。未列出 COM 时，使用随秤提供的 CH341SER 驱动并重新插拔。
-2. 在上位机右上角「配置」中选择该 COM，先用 **9600 / 8N1**。点击「测试通讯」，收到称重帧后显示协议和重量，再点击「保存生效」。也可以用「自动查找串口」识别；多个候选时按设备管理器里的 COM 号选择。
-3. 如果 COM 可以打开但没有重量数据，检查秤的通讯模式、接线和波特率。如果 COM 被占用，关闭其他串口软件和厂商调试工具，再测试。秤显示超量程或开机未归零时按秤面板提示处理。
+2. 在上位机右上角「配置」中选择该 COM，先用 **9600 / 8N1**、「自动识别」，保留「启用 DTR / RTS」。点击「测试通讯」，等到一条新称重帧后会显示协议和重量，再点击「保存生效」。也可以用「自动查找串口」识别；多个候选时按设备管理器里的 COM 号选择。
+3. 如果 COM 可以打开但没有重量数据，可以按秤面板选择 CAS 主动上报、CAS 被动请求或 DigitOpBox，再测试。测试结束后可点「复制串口诊断」，其中有本次接收字节数、有效帧数和最近 64 个收到的字节。如果 COM 被占用，关闭其他串口软件和厂商调试工具，再测试。秤显示超量程或开机未归零时按秤面板提示处理。
 
 上位机直接收发 OS2 V1.032 串口协议，支持 CAS 主动上报、CAS 被动请求和 DigitOpBox 称重帧，也兼容原有逐行克数文本。串口探测只请求重量，不切换秤的通讯模式、不改单位或波特率。OS2 串口模式无需复制厂商的 32 位 SensorDll.dll。设备若以 USB 打印类枚举且没有 COM 口，需要对应的 USB SDK 接入。
 
