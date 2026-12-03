@@ -10,7 +10,7 @@ namespace TuichePacking
 {
     internal sealed class ImportDialog : Form
     {
-        private readonly DataGridView preview = ConsoleUi.Grid(new BoxPreviewGrid(), "配货单号", "商品名称", "门店名称", "配货数量", "箱号");
+        private readonly DataGridView preview = ConsoleUi.Grid(new BoxPreviewGrid(), "配货单号", "商品名称", "门店名称", "绳色", "配货数量", "箱号");
         private readonly DataGridView specs = ConsoleUi.Grid("公母", "几两", "最小克重", "最大克重", "绳色");
         private readonly Label totals = ConsoleUi.Label("", ConsoleUi.Ink, true);
         private readonly PackingState state;
@@ -18,6 +18,7 @@ namespace TuichePacking
         private readonly Button confirm = ConsoleUi.Button("确定导入");
         private readonly Button addSpec = ConsoleUi.Button("+ 添加规格");
         private readonly Button drop = ConsoleUi.Button("点击选择或拖入配货单文件\n.xlsx / .xls / .csv　·　最大 20 MB");
+        private readonly HashSet<SpecRule> displayedRules = new HashSet<SpecRule>();
 
         internal DispatchImport Batch { get; private set; }
 
@@ -30,7 +31,7 @@ namespace TuichePacking
             ConsoleUi.ConfigureForm(this);
             Text = "导入配货单文件";
             StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(1180, 610);
+            ClientSize = new Size(1280, 610);
             MinimumSize = new Size(850, 480);
             ShowInTaskbar = false;
             var form = ConsoleUi.Table(1, 6);
@@ -62,25 +63,35 @@ namespace TuichePacking
                     LoadPreview(paths[0]);
             };
             form.Controls.Add(drop, 0, 1);
-            var help = ConsoleUi.Label("配货单首行须包含：商品名称、门店名称、配货数量、箱号。订单编号可选。\n同门店的空白箱号续接上一箱，Excel 读取第一张工作表。");
+            var help = ConsoleUi.Label("配货单首行必须包含商品名称、门店名称、配货数量、箱号、绳色，订单编号可选。\n同门店的空白箱号续接上一箱，Excel 读取第一张工作表。");
             help.BackColor = ConsoleUi.Tint;
             help.Padding = new Padding(10, 0, 10, 0);
             form.Controls.Add(help, 0, 2);
             form.Controls.Add(feedback, 0, 3);
-            preview.Columns[0].MinimumWidth = 140;
-            preview.Columns[1].FillWeight = 230;
-            preview.Columns[2].FillWeight = 145;
+            SetPreviewColumnWidth(0, 112);
+            SetPreviewColumnWidth(3, 58);
+            SetPreviewColumnWidth(4, 65);
+            SetPreviewColumnWidth(5, 48);
+            preview.Columns[1].FillWeight = 60;
+            preview.Columns[2].FillWeight = 40;
+            for (int column = 1; column <= 3; column++)
+            {
+                preview.Columns[column].DefaultCellStyle.WrapMode = DataGridViewTriState.True;
+                preview.Columns[column].DefaultCellStyle.Padding = new Padding(4, 2, 4, 2);
+            }
             preview.RowTemplate.Height = 49;
+            preview.RowTemplate.MinimumHeight = 49;
+            preview.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCellsExceptHeaders;
             var panels = ConsoleUi.Table(2, 1);
-            panels.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 35));
-            panels.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 65));
+            panels.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 27));
+            panels.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 73));
             var rules = ConsoleUi.Table(1, 2);
             rules.RowStyles.Add(new RowStyle(SizeType.Absolute, 37));
             rules.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             var rulesHeader = ConsoleUi.Table(2, 1);
             rulesHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             rulesHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 94));
-            rulesHeader.Controls.Add(ConsoleUi.Label("绳色规格配置", ConsoleUi.Blue, true), 0, 0);
+            rulesHeader.Controls.Add(ConsoleUi.Label("绳色规格配置 · 双击编辑", ConsoleUi.Blue, true), 0, 0);
             addSpec.Dock = DockStyle.Fill;
             addSpec.Enabled = false;
             addSpec.Click += delegate { AddSpec(); };
@@ -88,7 +99,7 @@ namespace TuichePacking
             rules.Controls.Add(rulesHeader, 0, 0);
             specs.ReadOnly = false;
             specs.SelectionMode = DataGridViewSelectionMode.CellSelect;
-            specs.EditMode = DataGridViewEditMode.EditOnEnter;
+            specs.EditMode = DataGridViewEditMode.EditOnKeystrokeOrF2;
             specs.RowTemplate.Height = 31;
             rules.Controls.Add(specs, 0, 1);
             panels.Controls.Add(rules, 0, 0);
@@ -129,12 +140,23 @@ namespace TuichePacking
             Shown += delegate { ConsoleUi.FitToDesktop(this); };
         }
 
+        private void SetPreviewColumnWidth(int index, int width)
+        {
+            var column = preview.Columns[index];
+            column.AutoSizeMode = DataGridViewAutoSizeColumnMode.None;
+            column.Width = width;
+        }
+
         internal void LoadPreview(string path)
         {
             confirm.Enabled = addSpec.Enabled = false;
             Batch = null;
+            specs.CancelEdit();
+            if (specs.ContainsFocus)
+                drop.Focus();
             preview.Rows.Clear();
             specs.Rows.Clear();
+            displayedRules.Clear();
             totals.Text = "";
             try
             {
@@ -146,8 +168,11 @@ namespace TuichePacking
                 })).Take(101).ToArray();
                 foreach (var row in rows.Take(100))
                 {
-                    var index = preview.Rows.Add(row.Box.DispatchNumber, row.Item.Product, row.Box.Store, row.Item.Target, row.Box.Label);
+                    var index = preview.Rows.Add(row.Box.DispatchNumber, row.Item.Product, row.Box.Store,
+                        row.Item.SourceRope, row.Item.Target, row.Box.Label);
                     preview.Rows[index].Tag = row.Box;
+                    preview.Rows[index].Cells[1].ToolTipText = row.Item.Product;
+                    preview.Rows[index].Cells[2].ToolTipText = row.Box.Store;
                 }
                 LoadSpecs(batch);
                 totals.Text = PackingState.BoxTotals(batch.Boxes);
@@ -169,33 +194,38 @@ namespace TuichePacking
         {
             var saved = state == null ? new SpecRule[0] : state.SpecRules.ToArray();
             var sourceRules = saved.Where(rule => rule.SourceKey != null).ToDictionary(rule => rule.SourceKey);
-            var addedRules = saved.Where(rule => rule.SourceKey == null).ToDictionary(rule => rule.Spec.DimensionsKey);
+            var addedRules = saved.Where(rule => rule.SourceKey == null).ToDictionary(rule => ColorSpecKey(rule.Spec));
             var entries = batch.Boxes.SelectMany(box => box.Items).Select(item => new { Item = item, Spec = item.Spec });
             var groups = new Dictionary<SpecRule, List<PackingItem>>();
             foreach (var group in entries.GroupBy(entry => entry.Spec.SourceKey))
             {
                 var source = group.First().Spec;
                 SpecRule rule;
-                if (!sourceRules.TryGetValue(group.Key, out rule) && !addedRules.TryGetValue(source.DimensionsKey, out rule))
+                if (!sourceRules.TryGetValue(group.Key, out rule) && !addedRules.TryGetValue(ColorSpecKey(source), out rule))
                     rule = new SpecRule { SourceKey = group.Key, Spec = source };
                 List<PackingItem> items;
                 if (!groups.TryGetValue(rule, out items))
                     groups.Add(rule, items = new List<PackingItem>());
                 items.AddRange(group.Select(entry => entry.Item));
             }
-            foreach (var rule in saved)
-                if (!groups.ContainsKey(rule))
-                    groups.Add(rule, new List<PackingItem>());
             foreach (var group in groups)
-                AddSpecRow(group.Key, group.Value);
+            {
+                displayedRules.Add(group.Key);
+                AddSpecRow(group.Key, group.Value, group.Value[0].SourceRope);
+            }
             specs.CurrentCell = null;
         }
 
-        private void AddSpecRow(SpecRule rule, List<PackingItem> items)
+        private static Tuple<string, string> ColorSpecKey(ProductSpec spec)
+        {
+            return Tuple.Create(spec.DimensionsKey, spec.Rope ?? "");
+        }
+
+        private void AddSpecRow(SpecRule rule, List<PackingItem> items, string sourceRope)
         {
             var spec = rule.Spec;
             int index = specs.Rows.Add(spec.Sex, spec.Liang, spec.Minimum > 0 ? (decimal?)spec.Minimum : null,
-                spec.Maximum > 0 ? (decimal?)spec.Maximum : null, spec.Rope);
+                spec.Maximum > 0 ? (decimal?)spec.Maximum : null, sourceRope ?? spec.Rope);
             var row = specs.Rows[index];
             row.Tag = new KeyValuePair<SpecRule, List<PackingItem>>(rule, items);
             string products = String.Join("、", items.Select(item => item.Product).Distinct());
@@ -207,7 +237,7 @@ namespace TuichePacking
         {
             if (!specs.EndEdit())
                 return;
-            AddSpecRow(new SpecRule { Spec = new ProductSpec() }, new List<PackingItem>());
+            AddSpecRow(new SpecRule { Spec = new ProductSpec() }, new List<PackingItem>(), null);
             specs.CurrentCell = specs.Rows[specs.Rows.Count - 1].Cells[0];
             specs.Focus();
             specs.BeginEdit(true);
@@ -218,7 +248,7 @@ namespace TuichePacking
             if (!specs.EndEdit())
                 throw new InvalidOperationException("请先完成规格编辑。");
             var edited = new List<KeyValuePair<SpecRule, List<PackingItem>>>();
-            var manualKeys = new HashSet<string>(StringComparer.Ordinal);
+            var manualKeys = new HashSet<Tuple<string, string>>();
             foreach (DataGridViewRow row in specs.Rows)
             {
                 var original = (KeyValuePair<SpecRule, List<PackingItem>>)row.Tag;
@@ -230,6 +260,8 @@ namespace TuichePacking
                 var max = Number(row, 3);
                 if (original.Key.SourceKey == null && sex == "" && rope == "" && !liang.HasValue && !min.HasValue && !max.HasValue)
                     continue;
+                if (rope == "")
+                    throw new InvalidOperationException("第 " + (row.Index + 1) + " 条规格须填写绳色。");
                 if (sex != "" && sex != "公蟹" && sex != "母蟹")
                     throw new InvalidOperationException("公母列可填写公蟹或母蟹。");
                 if (liang.HasValue && liang.Value <= 0)
@@ -242,8 +274,8 @@ namespace TuichePacking
                 {
                     if (sex == "" || !liang.HasValue || !specification.HasRange)
                         throw new InvalidOperationException("新增规格须填写公母、几两和克重范围。");
-                    if (!manualKeys.Add(specification.DimensionsKey))
-                        throw new InvalidOperationException("新增规格的公母、几两和克重范围重复，请修改其中一行。");
+                    if (!manualKeys.Add(ColorSpecKey(specification)))
+                        throw new InvalidOperationException("新增规格的公母、几两、克重范围和绳色重复，请修改其中一行。");
                 }
                 edited.Add(new KeyValuePair<SpecRule, List<PackingItem>>(
                     new SpecRule { SourceKey = original.Key.SourceKey, Spec = specification }, original.Value));
@@ -252,6 +284,9 @@ namespace TuichePacking
                 foreach (var item in group.Value)
                     item.ConfiguredSpec = group.Key.Spec.Copy();
             Batch.SpecRules = edited.Select(group => group.Key).ToList();
+            if (state != null)
+                Batch.SpecRules.AddRange(state.SpecRules.Where(rule => !displayedRules.Contains(rule)
+                    && (rule.SourceKey != null || !manualKeys.Contains(ColorSpecKey(rule.Spec)))));
         }
 
         private static string CellText(DataGridViewRow row, int column)
@@ -274,7 +309,7 @@ namespace TuichePacking
     internal sealed class BoxPreviewGrid : ConsoleGrid
     {
         private const int DispatchColumn = 0;
-        private const int BoxColumn = 4;
+        private const int BoxColumn = 5;
 
         private object Group(int row, int column)
         {

@@ -258,6 +258,7 @@ namespace TuichePacking
     internal sealed class ConsoleBadge : Label
     {
         internal TextFormatFlags Alignment = TextFormatFlags.HorizontalCenter;
+        internal bool FitText;
 
         internal ConsoleBadge()
         {
@@ -278,8 +279,11 @@ namespace TuichePacking
             using (var fill = new SolidBrush(BackColor))
                 e.Graphics.FillPath(fill, shape);
             var area = Rectangle.Inflate(ClientRectangle, -ConsoleUi.Px(e.Graphics, 3), 0);
-            TextRenderer.DrawText(e.Graphics, Text, Font, area, ForeColor,
-                Alignment | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+            if (FitText)
+                ConsoleUi.DrawFittedText(e.Graphics, Text, Font, area, ForeColor, Alignment | TextFormatFlags.VerticalCenter);
+            else
+                TextRenderer.DrawText(e.Graphics, Text, Font, area, ForeColor,
+                    Alignment | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
         }
     }
 

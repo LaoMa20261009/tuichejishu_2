@@ -81,17 +81,6 @@ namespace TuichePacking
             return result;
         }
 
-        internal string RuleName
-        {
-            get
-            {
-                if (Rope == "白绳") return "规则一";
-                if (Rope == "绿绳") return "规则二";
-                if (Rope == "红绳") return "规则三";
-                return "规格";
-            }
-        }
-
         internal string ShortName { get { return Rope.Length == 0 ? Name : Rope + " · " + Name; } }
 
         internal string Details

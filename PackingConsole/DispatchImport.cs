@@ -13,7 +13,7 @@ namespace TuichePacking
     internal sealed class DispatchImport
     {
         private const int MaximumBytes = 20 * 1024 * 1024;
-        private static readonly string[] Required = { "商品名称", "门店名称", "配货数量", "箱号" };
+        private static readonly string[] Required = { "商品名称", "门店名称", "配货数量", "箱号", "绳色" };
         public List<PackingBox> Boxes { get; private set; }
         public string Digest { get; private set; }
         private bool hasSourceOrders;
@@ -67,15 +67,16 @@ namespace TuichePacking
                 .Select(index => Cell(reader, index).TrimStart('\uFEFF')).ToArray();
             if (Required.Any(header => headers.Count(value => value == header) != 1)
                 || headers.Count(value => value == "订单编号") > 1)
-                throw new InvalidDataException("首行须各包含一列商品名称、门店名称、配货数量、箱号。");
+                throw new InvalidDataException("首行须各包含一列商品名称、门店名称、配货数量、箱号、绳色。");
             var productColumn = Array.IndexOf(headers, Required[0]);
             var storeColumn = Array.IndexOf(headers, Required[1]);
             var quantityColumn = Array.IndexOf(headers, Required[2]);
             var boxColumn = Array.IndexOf(headers, Required[3]);
+            var ropeColumn = Array.IndexOf(headers, Required[4]);
             var orderColumn = Array.IndexOf(headers, "订单编号");
             var boxes = new List<PackingBox>();
             var byIdentity = new Dictionary<Tuple<string, string, string>, PackingBox>();
-            var perBox = new Dictionary<PackingBox, Dictionary<string, PackingItem>>();
+            var perBox = new Dictionary<PackingBox, Dictionary<Tuple<string, string>, PackingItem>>();
             PackingBox current = null;
             for (var line = 2; reader.Read(); line++)
             {
@@ -85,15 +86,16 @@ namespace TuichePacking
                 var store = Cell(reader, storeColumn);
                 var quantity = Cell(reader, quantityColumn);
                 var box = Cell(reader, boxColumn);
+                var rope = Cell(reader, ropeColumn);
                 var order = orderColumn < 0 ? "" : Cell(reader, orderColumn);
-                if (product.Length + store.Length + quantity.Length + box.Length + order.Length == 0)
+                if (product.Length + store.Length + quantity.Length + box.Length + rope.Length + order.Length == 0)
                 {
                     current = null;
                     continue;
                 }
-                if (product.Length == 0 || store.Length == 0 || (orderColumn >= 0 && order.Length == 0)
-                    || new[] { product, store, box, order }.Any(value => value.Length > 200))
-                    throw LineError(line, "商品、门店及已填写的订单编号列不能为空，字段最多 200 字符。");
+                if (product.Length == 0 || store.Length == 0 || rope.Length == 0 || (orderColumn >= 0 && order.Length == 0)
+                    || new[] { product, store, box, rope, order }.Any(value => value.Length > 200))
+                    throw LineError(line, "商品、门店、绳色及已填写的订单编号列不能为空，字段最多 200 字符。");
                 int count;
                 if (!Int32.TryParse(quantity, NumberStyles.None, CultureInfo.InvariantCulture, out count)
                     || count < 1 || count > 999999)
@@ -114,17 +116,18 @@ namespace TuichePacking
                         };
                         boxes.Add(current);
                         byIdentity[key] = current;
-                        perBox.Add(current, new Dictionary<string, PackingItem>(StringComparer.Ordinal));
+                        perBox.Add(current, new Dictionary<Tuple<string, string>, PackingItem>());
                     }
                 }
                 else if (current == null || current.Store != store || current.Order != order)
                     throw LineError(line, "箱号为空，且无法接续前一行的箱。");
                 PackingItem item;
                 var items = perBox[current];
-                if (!items.TryGetValue(product, out item))
+                var itemKey = Tuple.Create(product, rope);
+                if (!items.TryGetValue(itemKey, out item))
                 {
-                    item = new PackingItem { Product = product };
-                    items.Add(product, item);
+                    item = new PackingItem { Product = product, SourceRope = rope };
+                    items.Add(itemKey, item);
                     current.Items.Add(item);
                 }
                 if ((long)item.Target + count > Int32.MaxValue)
@@ -179,9 +182,11 @@ namespace TuichePacking
                     writer.Write(box.Number);
                     writer.Write(box.Occurrence);
                     writer.Write(box.Items.Count);
-                    foreach (var item in box.Items.OrderBy(entry => entry.Product, StringComparer.Ordinal))
+                    foreach (var item in box.Items.OrderBy(entry => entry.Product, StringComparer.Ordinal)
+                        .ThenBy(entry => entry.SourceRope, StringComparer.Ordinal))
                     {
                         writer.Write(item.Product);
+                        writer.Write(item.SourceRope);
                         writer.Write(item.Target);
                     }
                 }

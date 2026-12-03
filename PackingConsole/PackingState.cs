@@ -21,6 +21,7 @@ namespace TuichePacking
     {
         public string Product { get; set; }
         public int Target { get; set; }
+        public string SourceRope { get; set; }
         public ProductSpec ConfiguredSpec { get; set; }
 
         internal ProductSpec Spec
@@ -28,7 +29,12 @@ namespace TuichePacking
             get
             {
                 if (ConfiguredSpec == null)
-                    return ProductSpec.From(Product);
+                {
+                    var spec = ProductSpec.From(Product);
+                    if (SourceRope != null)
+                        spec.Rope = SourceRope;
+                    return spec;
+                }
                 ConfiguredSpec.Fallback = Product;
                 return ConfiguredSpec;
             }
@@ -203,59 +209,39 @@ namespace TuichePacking
             Record(box, item, new CountEntry { Time = DateTime.UtcNow, Delta = delta, Grams = grams });
         }
 
-        internal void Simulate(PackingBox box, PackingItem item, int delta, Random generator)
+        internal string RecordWeight(PackingBox box, PackingItem item, decimal grams, int direction)
         {
-            ValidateCount(box, item, delta);
             var spec = item.Spec;
             if (!spec.HasRange)
                 throw new InvalidOperationException("当前规格缺少克重范围。请在导入预览左侧填写。");
-            var entry = new CountEntry { Time = DateTime.UtcNow, Delta = delta };
-            decimal difference = 0;
-            if (delta > 0)
-            {
-                entry.SimulatedUnits = new decimal[delta];
-                for (int i = 0; i < delta; i++)
-                {
-                    entry.SimulatedUnits[i] = Sample(spec, generator);
-                    difference += entry.SimulatedUnits[i];
-                }
-            }
-            else
-            {
-                int skipped = 0;
-                int needed = -delta;
-                // Remove the most recently placed simulated units first.
-                foreach (var previous in item.Ledger.AsEnumerable().Reverse())
-                {
-                    if (previous.Delta < 0)
-                    {
-                        skipped -= previous.Delta;
-                        continue;
-                    }
-                    int available = previous.Delta - skipped;
-                    skipped = Math.Max(0, -available);
-                    int take = Math.Min(needed, Math.Max(0, available));
-                    for (int i = 0; i < take; i++)
-                        difference -= previous.SimulatedUnits != null
-                            ? previous.SimulatedUnits[available - i - 1]
-                            : previous.Grams.HasValue ? previous.Grams.Value / previous.Delta : Sample(spec, generator);
-                    needed -= take;
-                    if (needed == 0)
-                        break;
-                }
-            }
-            entry.Grams = difference;
+            if (grams <= 0 || (direction != 1 && direction != -1))
+                throw new InvalidOperationException("请输入大于 0 的重量（克）。");
+            decimal minimumCount = Decimal.Ceiling(grams / spec.Maximum);
+            decimal maximumCount = Decimal.Floor(grams / spec.Minimum);
+            if (minimumCount > maximumCount)
+                throw new InvalidOperationException("输入重量与当前规格的克重范围不符，无法换算为整只。");
+            int actual = item.Actual;
+            int available = direction > 0 ? item.Target - actual : actual;
+            if (minimumCount > available)
+                throw new InvalidOperationException(direction > 0 ? "按该重量推算的只数超过剩余配货数量。"
+                    : "按该重量推算的只数超过已装数量。");
+            maximumCount = Math.Min(maximumCount, available);
+            decimal midpoint = (spec.Minimum + spec.Maximum) / 2;
+            var estimate = Decimal.Round(grams / midpoint, MidpointRounding.AwayFromZero);
+            int count = (int)Math.Max(minimumCount, Math.Min(maximumCount, estimate));
+            int delta = count * direction;
+            decimal difference = grams * direction;
             var previousTotal = item.Ledger.LastOrDefault();
-            entry.CumulativeGrams = item.Actual + delta == 0 ? 0
-                : Math.Max(0, (previousTotal == null ? 0 : previousTotal.CumulativeGrams
-                    ?? item.Ledger.Sum(row => row.Grams ?? 0)) + difference);
-            Record(box, item, entry);
-        }
-
-        private static decimal Sample(ProductSpec spec, Random generator)
-        {
-            var value = spec.Minimum + (spec.Maximum - spec.Minimum) * (decimal)generator.NextDouble();
-            return Math.Max(spec.Minimum, Math.Min(spec.Maximum, Math.Round(value, 2)));
+            decimal previousGrams = previousTotal == null ? 0
+                : previousTotal.CumulativeGrams ?? item.Ledger.Sum(row => row.Grams ?? 0);
+            Record(box, item, new CountEntry
+            {
+                Time = DateTime.UtcNow, Delta = delta, Grams = difference,
+                CumulativeGrams = actual + delta == 0 ? 0 : Math.Max(0, previousGrams + difference)
+            });
+            string action = direction > 0 ? "放入 " : "取出 ";
+            return minimumCount == maximumCount ? action + count + " 只"
+                : String.Format("按规格估算{0}{1} 只（可能 {2}–{3} 只）", action, count, minimumCount, maximumCount);
         }
 
         private static void ValidateCount(PackingBox box, PackingItem item, int delta)
