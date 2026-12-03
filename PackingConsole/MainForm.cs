@@ -41,11 +41,13 @@ namespace TuichePacking
         private readonly CameraPreview[] cameraPreviews = { new CameraPreview(), new CameraPreview() };
         private readonly UsbCamera[] homeCameras = new UsbCamera[2];
         private bool configuringCameras, closing;
+        private bool operatorAction;
         private int expandedCamera = -1;
         private readonly Label sampleRate = ConsoleUi.Label("", ConsoleUi.Muted);
         private readonly Label stableStatus = ConsoleUi.Label("", ConsoleUi.Muted);
         private readonly Label weight = new FittedReadout { Text = "— 克" };
         private readonly ConsoleProgress progress = new ConsoleProgress();
+        private readonly ComboBox packingMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
         private readonly NumericUpDown operationWeight = new NumericUpDown { DecimalPlaces = 2, Maximum = 1000000000m };
         private readonly Button add = ConsoleUi.Button("放入");
         private readonly Button remove = ConsoleUi.Button("取出");
@@ -55,6 +57,7 @@ namespace TuichePacking
         private readonly Timer sampler = new Timer();
         private readonly Timer cameraTimer = new Timer { Interval = 600 };
         private readonly ScaleReading scale = new ScaleReading();
+        private readonly AutomaticPacking automaticPacking = new AutomaticPacking();
         private DeviceSettings settings = new DeviceSettings();
         private ScaleConnection port;
         private decimal? baseline;
@@ -75,7 +78,7 @@ namespace TuichePacking
         internal MainForm(PackingState state)
         {
             this.state = state;
-            Text = "螃蟹装箱计数系统 3.0";
+            Text = "螃蟹装箱计数系统 3.1";
             SuspendLayout();
             ConsoleUi.ConfigureForm(this);
             StartPosition = FormStartPosition.CenterScreen;
@@ -176,7 +179,7 @@ namespace TuichePacking
         private Control BuildScaleBar()
         {
             var layout = ConsoleUi.Table(7, 1);
-            foreach (var width in new[] { 132, 132 })
+            foreach (var width in new[] { 118, 118 })
                 layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, width));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             foreach (var width in new[] { 83, 94, 168, 91 })
@@ -198,11 +201,11 @@ namespace TuichePacking
 
         private Control BuildCameraTile(int lane)
         {
-            var tile = ConsoleUi.Table(1, 2);
-            tile.Margin = new Padding(0, 0, 7, 0);
-            tile.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
-            tile.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            var title = ConsoleUi.Button(CameraTitle(lane) + "  ↗");
+            var tile = ConsoleUi.Table(2, 1);
+            tile.Margin = new Padding(0, 0, 6, 0);
+            tile.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 48));
+            tile.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            var title = ConsoleUi.Button("工业\n相机 " + (lane + 1));
             title.AccessibleName = "放大" + CameraTitle(lane);
             title.Dock = DockStyle.Fill;
             title.Font = ConsoleUi.CompactFont;
@@ -215,7 +218,7 @@ namespace TuichePacking
             preview.Stop("未连接");
             preview.Click += delegate { Guard(delegate { ExpandCamera(lane); }); };
             tile.Controls.Add(title, 0, 0);
-            tile.Controls.Add(preview, 0, 1);
+            tile.Controls.Add(preview, 1, 0);
             return tile;
         }
 
@@ -318,7 +321,7 @@ namespace TuichePacking
             ledgerTitle.Margin = Padding.Empty;
             layout.Controls.Add(ledgerTitle, 0, 2);
             ledger.Margin = Padding.Empty;
-            ledger.RowTemplate.Height = 38;
+            ledger.RowTemplate.Height = 46;
             ledger.ColumnHeadersHeight = 66;
             ledger.ScrollBars = ScrollBars.Vertical;
             ledger.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleLeft;
@@ -359,45 +362,55 @@ namespace TuichePacking
         private Control BuildSimulationBar()
         {
             var bar = new Panel { Dock = DockStyle.Bottom, Height = 48, BackColor = ConsoleUi.Canvas };
-            var label = ConsoleUi.Label("模拟存放 · 重量（克）", ConsoleUi.Ink, true);
+            var label = ConsoleUi.Label("模拟存放", ConsoleUi.Ink, true);
+            var weightLabel = ConsoleUi.Label("重量（克）", ConsoleUi.Ink, true);
             label.Dock = DockStyle.None;
+            weightLabel.Dock = DockStyle.None;
             status.Dock = DockStyle.None;
+            packingMode.Items.AddRange(new object[] { "手动存放", "称重自动" });
+            packingMode.SelectedIndex = 0;
+            packingMode.AccessibleName = "装箱存放模式";
             operationWeight.AccessibleName = "模拟重量（克）";
             tips.SetToolTip(operationWeight, "输入本次放入或取出的总重量（克）。");
             ConsoleUi.Accent(add, ConsoleUi.Blue);
             status.MouseEnter += delegate { tips.SetToolTip(status, status.Text); };
-            bar.Controls.AddRange(new Control[] { label, operationWeight, add, remove, status });
+            bar.Controls.AddRange(new Control[] { label, packingMode, weightLabel, operationWeight, add, remove, status });
             bar.Layout += delegate
             {
                 int gap = LayoutPixels(6);
                 int row = LayoutPixels(44);
-                bool compact = bar.ClientSize.Width < LayoutPixels(390);
-                int firstWidth = bar.ClientSize.Width - 5 * gap;
+                bool compact = bar.ClientSize.Width < LayoutPixels(590) && !AutomaticMode;
                 bar.SuspendLayout();
                 bar.Height = compact ? 2 * row : row;
-                label.Text = compact ? "重量（克）" : "模拟存放 · 重量（克）";
-                int labelWidth = LayoutPixels(compact ? 69 : 132);
-                int numberWidth = LayoutPixels(105);
-                int buttonWidth = LayoutPixels(51);
-                if (compact && labelWidth + numberWidth + 2 * buttonWidth > firstWidth)
-                {
-                    labelWidth = Math.Max(1, firstWidth / 6);
-                    numberWidth = Math.Max(1, firstWidth / 3);
-                    buttonWidth = Math.Max(1, (firstWidth - labelWidth - numberWidth) / 2);
-                }
-
                 int left = gap, height = row - 2 * gap;
-                label.SetBounds(left, gap, labelWidth, height);
+                label.SetBounds(left, gap, LayoutPixels(68), height);
                 left = label.Right + gap;
-                operationWeight.SetBounds(left, (row - operationWeight.PreferredHeight) / 2, numberWidth, operationWeight.PreferredHeight);
-                left = operationWeight.Right + gap;
-                add.SetBounds(left, gap, buttonWidth, height);
-                left = add.Right + gap;
-                remove.SetBounds(left, gap, buttonWidth, height);
-                int extraTop = compact ? row + gap : gap;
-                left = compact ? gap : remove.Right + gap;
-                status.SetBounds(left, extraTop, Math.Max(1, bar.ClientSize.Width - left - gap), height);
+                packingMode.SetBounds(left, (row - packingMode.PreferredHeight) / 2, LayoutPixels(104), packingMode.PreferredHeight);
+                left = packingMode.Right + gap;
+                if (!AutomaticMode)
+                {
+                    weightLabel.SetBounds(left, gap, LayoutPixels(65), height);
+                    left = weightLabel.Right + gap;
+                    operationWeight.SetBounds(left, (row - operationWeight.PreferredHeight) / 2, LayoutPixels(91), operationWeight.PreferredHeight);
+                    left = operationWeight.Right + gap;
+                    add.SetBounds(left, gap, LayoutPixels(51), height);
+                    left = add.Right + gap;
+                    remove.SetBounds(left, gap, LayoutPixels(51), height);
+                    left = remove.Right + gap;
+                }
+                if (compact)
+                    left = gap;
+                status.SetBounds(left, compact ? row + gap : gap, Math.Max(1, bar.ClientSize.Width - left - gap), height);
                 bar.ResumeLayout(false);
+            };
+            packingMode.SelectedIndexChanged += delegate
+            {
+                weightLabel.Visible = operationWeight.Visible = add.Visible = remove.Visible = !AutomaticMode;
+                operationWeight.Value = 0;
+                automaticPacking.Reset();
+                status.Text = AutomaticMode ? "等待稳定称重，首次稳定重量作为起点。" : "";
+                bar.PerformLayout();
+                RenderLedger();
             };
             return bar;
         }
@@ -652,8 +665,7 @@ namespace TuichePacking
             body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             body.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
             body.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
-            var title = SpecNumber(currentBox.Items.IndexOf(item) + 1);
-            var rope = new FittedReadout { Text = title + " · " + (String.IsNullOrEmpty(spec.Rope) ? "未标绳色" : spec.Rope)
+            var rope = new FittedReadout { Text = (String.IsNullOrEmpty(spec.Rope) ? "未标绳色" : spec.Rope)
                 + " · " + item.Target + "只", Font = ConsoleUi.BoldFont, ForeColor = color, TextAlign = ContentAlignment.MiddleLeft };
             var detail = new FittedReadout { Text = spec.Details, ForeColor = ConsoleUi.Muted, Font = ConsoleUi.CompactFont,
                 TextAlign = ContentAlignment.MiddleLeft };
@@ -677,7 +689,7 @@ namespace TuichePacking
                 mark.ForeColor = full ? ConsoleUi.Green : item.Actual > 0 ? ConsoleUi.Blue : ConsoleUi.Muted;
                 mark.BackColor = full ? ConsoleUi.Mint : ConsoleUi.Tint;
             };
-            MakeSelectable(card, title + " " + item.Product, delegate
+            MakeSelectable(card, item.Product, delegate
             {
                 if (currentItem == item)
                     return;
@@ -685,18 +697,6 @@ namespace TuichePacking
                 RenderWork();
             });
             return card;
-        }
-
-        private static string SpecNumber(int number)
-        {
-            const string digits = "零一二三四五六七八九";
-            if (number < 10)
-                return "规格" + digits[number];
-            if (number >= 100)
-                return "规格" + number;
-            string tens = number >= 20 ? digits[number / 10].ToString() : "";
-            string units = number % 10 == 0 ? "" : digits[number % 10].ToString();
-            return "规格" + tens + "十" + units;
         }
 
         private void SetCardTooltip(Control label, string text)
@@ -740,7 +740,10 @@ namespace TuichePacking
             if (currentBox != box || currentItem != item)
             {
                 baseline = null;
+                automaticPacking.Reset();
                 operationWeight.Value = 0;
+                if (AutomaticMode)
+                    status.Text = "等待当前规格的稳定称重。";
             }
             currentBox = box;
             currentItem = item;
@@ -752,10 +755,10 @@ namespace TuichePacking
         {
             UpdateLedgerRows();
             ledgerTitle.Text = currentItem == null ? "●  当前取放螃蟹装箱流水　·　请选择规格"
-                : String.Format("●  当前取放螃蟹装箱流水　　{0} · {1}  （已装 {2}/{3} 只）",
-                    SpecNumber(currentBox.Items.IndexOf(currentItem) + 1), currentSpec.ShortName, currentItem.Actual, currentItem.Target);
+                : String.Format("●  当前取放螃蟹装箱流水　　{0}  （已装 {1}/{2} 只）",
+                    currentSpec.ShortName, currentItem.Actual, currentItem.Target);
             var active = currentBox != null && !currentBox.Completed.HasValue && currentItem != null;
-            add.Enabled = remove.Enabled = operationWeight.Enabled = active;
+            add.Enabled = remove.Enabled = operationWeight.Enabled = active && !AutomaticMode;
             var target = currentBox == null ? 0 : currentBox.Target;
             var actual = currentBox == null ? 0 : currentBox.Actual;
             progress.SetProgress(actual, target);
@@ -815,6 +818,7 @@ namespace TuichePacking
             else
                 ledger.Rows.Add(values);
             var row = ledger.Rows[prepend ? 0 : ledger.Rows.Count - 1];
+            row.Height = Math.Max(ledger.RowTemplate.Height, LayoutPixels(46));
             row.Cells[5].ToolTipText = "按本规格的重量变动累计，取完后归零。";
             row.Cells[2].Style.ForeColor = row.Cells[3].Style.ForeColor = entry.Delta < 0 ? ConsoleUi.Red : ConsoleUi.Green;
             if (entry.Delta < 0)
@@ -844,9 +848,11 @@ namespace TuichePacking
             }
         }
 
+        private bool AutomaticMode { get { return packingMode.SelectedIndex == 1; } }
+
         private void Record(int direction)
         {
-            if (currentItem == null || currentBox.Completed.HasValue)
+            if (AutomaticMode || currentItem == null || currentBox.Completed.HasValue)
                 return;
             status.Text = state.RecordWeight(currentBox, currentItem, operationWeight.Value, direction);
             operationWeight.Value = 0;
@@ -865,6 +871,7 @@ namespace TuichePacking
             taskFilter = TaskFilter.Pending;
             Choose(box, currentItem);
             baseline = null;
+            automaticPacking.Reset();
             status.Text = "流水已清空，可以重新装箱。";
             Render();
         }
@@ -890,6 +897,7 @@ namespace TuichePacking
             state.Complete(box);
             status.Text = "已完成装箱";
             baseline = null;
+            automaticPacking.Reset();
             Render();
         }
 
@@ -918,6 +926,7 @@ namespace TuichePacking
             finally
             {
                 configuringCameras = false;
+                automaticPacking.Reset();
                 RefreshCameraTags();
             }
         }
@@ -1062,6 +1071,7 @@ namespace TuichePacking
             {
                 scale.Reset();
                 baseline = null;
+                automaticPacking.Reset();
             }
             sampler.Interval = 1000 / next.Frequency;
             if (port != null)
@@ -1077,6 +1087,7 @@ namespace TuichePacking
                 return;
             }
             baseline = (scale.Reported == null ? null : scale.Reported.Grams) ?? scale.Value;
+            automaticPacking.Reset();
             status.Text = "已执行软件去皮。";
             ShowScale();
         }
@@ -1093,18 +1104,56 @@ namespace TuichePacking
                 var wasOnline = scale.Online;
                 foreach (var sample in port.Read())
                 {
-                    scale.Report(sample, DateTime.UtcNow);
+                    var now = DateTime.UtcNow;
+                    scale.Report(sample, now);
                     if (!sample.Grams.HasValue)
                         baseline = null;
+                    CountFromScale(sample, now);
                 }
                 if (!wasOnline || !scale.Online)
                     baseline = null;
+                if (!scale.Online && automaticPacking.HasReference)
+                {
+                    automaticPacking.Reset();
+                    status.Text = "称重数据中断，等待重新建立起点。";
+                }
                 ShowScale();
             }
             catch (IOException error) { Disconnect(); status.Text = "电子秤断开：" + error.Message; }
             catch (InvalidOperationException error) { Disconnect(); status.Text = "电子秤断开：" + error.Message; }
             catch (UnauthorizedAccessException error) { Disconnect(); status.Text = "电子秤断开：" + error.Message; }
             catch (TimeoutException error) { Disconnect(); status.Text = "串口读写超时：" + error.Message; }
+        }
+
+        private void CountFromScale(ScaleSample sample, DateTime now)
+        {
+            if (!AutomaticMode || operatorAction || currentItem == null || currentBox.Completed.HasValue)
+                return;
+            if (!currentSpec.HasRange)
+            {
+                status.Text = "当前规格缺少参考克重，请在导入预览中填写。";
+                return;
+            }
+            bool alreadyStarted = automaticPacking.HasReference;
+            var difference = automaticPacking.Observe(sample, now, settings.Tolerance, currentSpec.Midpoint);
+            if (!difference.HasValue)
+            {
+                if (!alreadyStarted && automaticPacking.HasReference)
+                    status.Text = "称重起点已记录，可放入或取出。";
+                else if (alreadyStarted && !automaticPacking.HasReference)
+                    status.Text = "称重数据中断，等待重新建立起点。";
+                return;
+            }
+            try
+            {
+                status.Text = state.RecordWeight(currentBox, currentItem, Math.Abs(difference.Value),
+                    Math.Sign(difference.Value));
+                automaticPacking.Commit(sample.Grams.Value);
+                RefreshCounts();
+            }
+            catch (InvalidOperationException error) { status.Text = error.Message; }
+            catch (IOException error) { status.Text = "称重流水未保存：" + error.Message; }
+            catch (UnauthorizedAccessException error) { status.Text = "称重流水未保存：" + error.Message; }
         }
 
         private void ShowScale()
@@ -1131,6 +1180,7 @@ namespace TuichePacking
             port = null;
             baseline = null;
             scale.Reset();
+            automaticPacking.Reset();
             if (connection != null)
                 try { connection.Dispose(); }
                 catch (IOException) { }
@@ -1154,11 +1204,14 @@ namespace TuichePacking
 
         private void Guard(Action action)
         {
+            bool wasOperating = operatorAction;
+            operatorAction = true;
             try { action(); }
             catch (Exception error)
             {
                 MessageBox.Show(this, error.Message, "操作未完成", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
+            finally { operatorAction = wasOperating; }
         }
     }
 }

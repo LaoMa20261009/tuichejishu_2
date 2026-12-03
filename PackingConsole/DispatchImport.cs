@@ -16,13 +16,7 @@ namespace TuichePacking
         private static readonly string[] Required = { "商品名称", "门店名称", "配货数量", "箱号", "绳色" };
         public List<PackingBox> Boxes { get; private set; }
         public string Digest { get; private set; }
-        private bool hasSourceOrders;
         internal List<SpecRule> SpecRules { get; set; }
-
-        internal IEnumerable<IGrouping<Tuple<string, string>, PackingBox>> Orders()
-        {
-            return Boxes.GroupBy(box => Tuple.Create(box.Store, hasSourceOrders ? box.Order : ""));
-        }
 
         public static DispatchImport Read(string path)
         {
@@ -140,7 +134,7 @@ namespace TuichePacking
             if (orderColumn < 0)
                 foreach (var box in boxes)
                     box.Order = "配货批次 " + digest.Substring(0, 12);
-            return new DispatchImport { Boxes = boxes, Digest = digest, hasSourceOrders = orderColumn >= 0 };
+            return new DispatchImport { Boxes = boxes, Digest = digest };
         }
 
         private static string Cell(IExcelDataReader reader, int index)

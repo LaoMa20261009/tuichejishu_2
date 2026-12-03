@@ -28,6 +28,7 @@ namespace TuichePacking
                 : !String.IsNullOrEmpty(Sex) ? Sex : Fallback; }
         }
         internal bool HasRange { get { return Minimum >= 1 && Maximum >= Minimum && Maximum <= 10000000; } }
+        internal decimal Midpoint { get { return (Minimum + Maximum) / 2; } }
         internal string DimensionsKey
         {
             get { return String.Join("|", Sex, Liang.HasValue ? KeyNumber(Liang.Value) : "", KeyNumber(Minimum), KeyNumber(Maximum)); }
@@ -88,6 +89,74 @@ namespace TuichePacking
             get { return HasRange ? String.Format(CultureInfo.InvariantCulture, "{0} {1:0.##}–{2:0.##}g", Name, Minimum, Maximum) : Name; }
         }
 
+    }
+
+    internal sealed class AutomaticPacking
+    {
+        private static readonly TimeSpan SettleTime = TimeSpan.FromMilliseconds(650);
+        private static readonly TimeSpan SampleTimeout = TimeSpan.FromMilliseconds(1500);
+        private decimal? reference, attempted;
+        private decimal candidate;
+        private DateTime candidateSince, lastSample;
+
+        internal bool HasReference { get { return reference.HasValue; } }
+
+        internal decimal? Observe(ScaleSample sample, DateTime now, decimal driftTolerance, decimal unitGrams)
+        {
+            if (lastSample != default(DateTime) && now - lastSample > SampleTimeout)
+                Reset();
+            lastSample = now;
+            if (!sample.Grams.HasValue)
+            {
+                Reset();
+                return null;
+            }
+            if (sample.Stable == false)
+            {
+                candidateSince = default(DateTime);
+                return null;
+            }
+
+            decimal grams = sample.Grams.Value;
+            // Limit the tolerance for tiny specifications so a whole unit is always detectable.
+            decimal tolerance = Math.Min(unitGrams / 4, Math.Max(5m, driftTolerance));
+            if (candidateSince == default(DateTime) || Math.Abs(grams - candidate) > tolerance)
+            {
+                candidate = grams;
+                candidateSince = now;
+                return null;
+            }
+            if (now - candidateSince < SettleTime)
+                return null;
+            if (!reference.HasValue)
+            {
+                Commit(grams);
+                return null;
+            }
+
+            decimal difference = grams - reference.Value;
+            if (Math.Abs(difference) < unitGrams / 2)
+            {
+                attempted = null;
+                return null;
+            }
+            if (attempted.HasValue && Math.Abs(grams - attempted.Value) <= tolerance)
+                return null;
+            attempted = grams;
+            return difference;
+        }
+
+        internal void Commit(decimal grams)
+        {
+            reference = grams;
+            attempted = null;
+        }
+
+        internal void Reset()
+        {
+            reference = attempted = null;
+            candidateSince = lastSample = default(DateTime);
+        }
     }
 
     internal sealed class ScaleReading

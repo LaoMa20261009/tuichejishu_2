@@ -140,38 +140,33 @@ namespace TuichePacking
         internal static void PrepareNumbers(DispatchImport import, IEnumerable<PackingBox> existing)
         {
             var numbers = new HashSet<string>(existing.Select(box => box.DispatchNumber), StringComparer.Ordinal);
-            var orders = import.Orders().ToArray();
             var prepared = new HashSet<string>(StringComparer.Ordinal);
-            bool valid = true;
-            foreach (var order in orders)
-            {
-                string number = order.First().SavedDispatchNumber;
-                if (String.IsNullOrEmpty(number) || order.Any(box => box.SavedDispatchNumber != number)
-                    || numbers.Contains(number) || !prepared.Add(number))
-                {
-                    valid = false;
-                    break;
-                }
-            }
-            if (valid)
+            if (import.Boxes.All(box => !String.IsNullOrEmpty(box.SavedDispatchNumber)
+                && !numbers.Contains(box.SavedDispatchNumber) && prepared.Add(box.SavedDispatchNumber)))
                 return;
 
             var stamp = DateTime.Now.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture);
             string candidate = stamp;
             int sequence = 1;
-            foreach (var order in orders)
+            foreach (var box in import.Boxes)
             {
                 while (!numbers.Add(candidate))
                     candidate = stamp + "-" + (++sequence).ToString("00", CultureInfo.InvariantCulture);
-                foreach (var box in order)
-                    box.SavedDispatchNumber = candidate;
+                box.SavedDispatchNumber = candidate;
             }
         }
 
         internal static string BoxTotals(IEnumerable<PackingBox> boxes)
         {
-            return String.Join("    ", boxes.GroupBy(box => box.Number).Select(group =>
-                String.Format("箱号 {0}：{1} 箱 / {2} 只", group.Key, group.Count(), group.Sum(box => box.Target))));
+            return String.Join("    ", boxes.GroupBy(box => box.Number).OrderBy(group => NumericBoxNumber(group.Key))
+                .ThenBy(group => group.Key, StringComparer.Ordinal).Select(group =>
+                    String.Format("{0}号箱：{1}个箱子/{2}只螃蟹", group.Key, group.Count(), group.Sum(box => box.Target))));
+        }
+
+        private static ulong NumericBoxNumber(string value)
+        {
+            ulong number;
+            return UInt64.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out number) ? number : UInt64.MaxValue;
         }
 
         public bool Import(DispatchImport import)
@@ -216,19 +211,15 @@ namespace TuichePacking
                 throw new InvalidOperationException("当前规格缺少克重范围。请在导入预览左侧填写。");
             if (grams <= 0 || (direction != 1 && direction != -1))
                 throw new InvalidOperationException("请输入大于 0 的重量（克）。");
-            decimal minimumCount = Decimal.Ceiling(grams / spec.Maximum);
-            decimal maximumCount = Decimal.Floor(grams / spec.Minimum);
-            if (minimumCount > maximumCount)
-                throw new InvalidOperationException("输入重量与当前规格的克重范围不符，无法换算为整只。");
+            decimal estimate = Decimal.Round(grams / spec.Midpoint, MidpointRounding.AwayFromZero);
+            if (estimate < 1)
+                throw new InvalidOperationException("重量不足半只的参考克重，请核对本次放入或取出的重量。");
             int actual = item.Actual;
             int available = direction > 0 ? item.Target - actual : actual;
-            if (minimumCount > available)
+            if (estimate > available)
                 throw new InvalidOperationException(direction > 0 ? "按该重量推算的只数超过剩余配货数量。"
                     : "按该重量推算的只数超过已装数量。");
-            maximumCount = Math.Min(maximumCount, available);
-            decimal midpoint = (spec.Minimum + spec.Maximum) / 2;
-            var estimate = Decimal.Round(grams / midpoint, MidpointRounding.AwayFromZero);
-            int count = (int)Math.Max(minimumCount, Math.Min(maximumCount, estimate));
+            int count = (int)estimate;
             int delta = count * direction;
             decimal difference = grams * direction;
             var previousTotal = item.Ledger.LastOrDefault();
@@ -240,8 +231,7 @@ namespace TuichePacking
                 CumulativeGrams = actual + delta == 0 ? 0 : Math.Max(0, previousGrams + difference)
             });
             string action = direction > 0 ? "放入 " : "取出 ";
-            return minimumCount == maximumCount ? action + count + " 只"
-                : String.Format("按规格估算{0}{1} 只（可能 {2}–{3} 只）", action, count, minimumCount, maximumCount);
+            return String.Format("{0}{1} 只（按 {2:0.##} 克/只换算）", action, count, spec.Midpoint);
         }
 
         private static void ValidateCount(PackingBox box, PackingItem item, int delta)

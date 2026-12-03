@@ -23,6 +23,28 @@ internal static class ScaleProtocolSmoke
         return decoder.Read(bytes, bytes.Length);
     }
 
+    private static void CheckAutomaticPacking()
+    {
+        var packing = new AutomaticPacking();
+        var start = DateTime.UtcNow;
+        Func<int, decimal, bool?, decimal?> observe = (ms, grams, stable) =>
+            packing.Observe(new ScaleSample { Grams = grams, Stable = stable }, start.AddMilliseconds(ms), 0.05m, 150m);
+
+        Check(observe(0, 100, true) == null && !packing.HasReference, "automatic mode waits for a baseline");
+        Check(observe(700, 100, true) == null && packing.HasReference, "initial weight is only a reference");
+        Check(observe(900, 104, true) == null, "several grams of drift do not count");
+        Check(observe(1000, 415, true) == null, "one frame cannot register a change");
+        Check(observe(1300, 280, false) == null, "unstable frame interrupts the settling period");
+        Check(observe(1450, 416, true) == null && observe(2150, 417, true) == 317,
+            "stable total weight difference tolerates a few grams of variation");
+        packing.Commit(417m);
+        Check(observe(2450, 418, true) == null, "held weight does not count again");
+        Check(observe(2700, 247, true) == null && observe(3400, 247, true) == -170, "stable removal is negative");
+        Check(observe(3650, 247, true) == null, "failed recording is not retried on the same reading");
+        Check(observe(5450, 800, true) == null && !packing.HasReference, "sample timeout discards the old reference");
+        Check(observe(6150, 801, true) == null && packing.HasReference, "resumed signal establishes a new reference");
+    }
+
     private static void Main()
     {
         var decoder = new ScaleFrameDecoder();
@@ -96,6 +118,7 @@ internal static class ScaleProtocolSmoke
         Check(Os2Sdk.FromSensor(2.45, 1, 1).Grams == 2450, "SDK DigitOpBox kilograms");
         Check(!Os2Sdk.FromSensor(2.45, 1, 3).Grams.HasValue, "SDK DigitOpBox fault");
 
-        Console.WriteLine("OS2 serial frames, SDK sample conversion and read-only polling passed.");
+        CheckAutomaticPacking();
+        Console.WriteLine("OS2 serial frames, SDK sample conversion, polling and automatic packing passed.");
     }
 }

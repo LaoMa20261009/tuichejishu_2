@@ -68,12 +68,7 @@ namespace TuichePacking
             help.Padding = new Padding(10, 0, 10, 0);
             form.Controls.Add(help, 0, 2);
             form.Controls.Add(feedback, 0, 3);
-            SetPreviewColumnWidth(0, 112);
-            SetPreviewColumnWidth(3, 58);
-            SetPreviewColumnWidth(4, 65);
-            SetPreviewColumnWidth(5, 48);
-            preview.Columns[1].FillWeight = 60;
-            preview.Columns[2].FillWeight = 40;
+            preview.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
             for (int column = 1; column <= 3; column++)
             {
                 preview.Columns[column].DefaultCellStyle.WrapMode = DataGridViewTriState.True;
@@ -82,12 +77,11 @@ namespace TuichePacking
             preview.RowTemplate.Height = 49;
             preview.RowTemplate.MinimumHeight = 49;
             preview.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCellsExceptHeaders;
-            var panels = ConsoleUi.Table(2, 1);
+            var panels = ConsoleUi.Table(2, 2);
             panels.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 27));
             panels.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 73));
-            var rules = ConsoleUi.Table(1, 2);
-            rules.RowStyles.Add(new RowStyle(SizeType.Absolute, 37));
-            rules.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            panels.RowStyles.Add(new RowStyle(SizeType.Absolute, 37));
+            panels.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             var rulesHeader = ConsoleUi.Table(2, 1);
             rulesHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             rulesHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 94));
@@ -96,15 +90,21 @@ namespace TuichePacking
             addSpec.Enabled = false;
             addSpec.Click += delegate { AddSpec(); };
             rulesHeader.Controls.Add(addSpec, 1, 0);
-            rules.Controls.Add(rulesHeader, 0, 0);
+            panels.Controls.Add(rulesHeader, 0, 0);
             specs.ReadOnly = false;
             specs.SelectionMode = DataGridViewSelectionMode.CellSelect;
             specs.EditMode = DataGridViewEditMode.EditOnKeystrokeOrF2;
-            specs.RowTemplate.Height = 31;
-            rules.Controls.Add(specs, 0, 1);
-            panels.Controls.Add(rules, 0, 0);
-            panels.Controls.Add(preview, 1, 0);
+            specs.RowTemplate.Height = 49;
+            panels.Controls.Add(specs, 0, 1);
+            panels.Controls.Add(preview, 1, 1);
             form.Controls.Add(panels, 0, 4);
+            preview.SizeChanged += delegate { LayoutPreviewColumns(); };
+            preview.RowHeightChanged += delegate(object sender, DataGridViewRowEventArgs args)
+            {
+                int row = args.Row.Index;
+                if (row >= 0 && row < specs.Rows.Count)
+                    specs.Rows[row].Height = args.Row.Height;
+            };
 
             var cancel = ConsoleUi.Button("取消");
             cancel.DialogResult = DialogResult.Cancel;
@@ -137,14 +137,40 @@ namespace TuichePacking
             CancelButton = cancel;
             Controls.Add(form);
             ResumeLayout(true);
-            Shown += delegate { ConsoleUi.FitToDesktop(this); };
+            Shown += delegate
+            {
+                ConsoleUi.FitToDesktop(this);
+                LayoutPreviewColumns();
+            };
         }
 
-        private void SetPreviewColumnWidth(int index, int width)
+        private void LayoutPreviewColumns()
         {
-            var column = preview.Columns[index];
-            column.AutoSizeMode = DataGridViewAutoSizeColumnMode.None;
-            column.Width = width;
+            if (!preview.IsHandleCreated || preview.ClientSize.Width < 1)
+                return;
+            using (var drawing = preview.CreateGraphics())
+            {
+                int idWidth = ConsoleUi.Px(drawing, 156);
+                int ropeWidth = ConsoleUi.Px(drawing, 80);
+                int countWidth = ConsoleUi.Px(drawing, 92);
+                int boxWidth = ConsoleUi.Px(drawing, 64);
+                int available = preview.ClientSize.Width - idWidth - ropeWidth - countWidth - boxWidth
+                    - SystemInformation.VerticalScrollBarWidth - 2;
+                preview.Columns[0].Width = idWidth;
+                preview.Columns[1].Width = Math.Max(ConsoleUi.Px(drawing, 120), available * 55 / 100);
+                preview.Columns[2].Width = Math.Max(ConsoleUi.Px(drawing, 100), available - preview.Columns[1].Width);
+                preview.Columns[3].Width = ropeWidth;
+                preview.Columns[4].Width = countWidth;
+                preview.Columns[5].Width = boxWidth;
+                preview.ColumnHeadersHeight = specs.ColumnHeadersHeight = ConsoleUi.Px(drawing, 32);
+                int rowHeight = ConsoleUi.Px(drawing, 49);
+                preview.RowTemplate.MinimumHeight = rowHeight;
+                specs.RowTemplate.Height = rowHeight;
+                foreach (DataGridViewRow row in preview.Rows)
+                    row.MinimumHeight = rowHeight;
+                for (int row = 0; row < specs.Rows.Count; row++)
+                    specs.Rows[row].Height = row < preview.Rows.Count ? preview.Rows[row].Height : rowHeight;
+            }
         }
 
         internal void LoadPreview(string path)
@@ -162,7 +188,7 @@ namespace TuichePacking
             {
                 var batch = DispatchImport.Read(path);
                 PackingState.PrepareNumbers(batch, state == null ? Enumerable.Empty<PackingBox>() : state.Boxes);
-                var rows = batch.Orders().SelectMany(order => order).SelectMany(box => box.Items.Select(item => new
+                var rows = batch.Boxes.SelectMany(box => box.Items.Select(item => new
                 {
                     Box = box, Item = item
                 })).Take(101).ToArray();
@@ -227,6 +253,8 @@ namespace TuichePacking
             int index = specs.Rows.Add(spec.Sex, spec.Liang, spec.Minimum > 0 ? (decimal?)spec.Minimum : null,
                 spec.Maximum > 0 ? (decimal?)spec.Maximum : null, sourceRope ?? spec.Rope);
             var row = specs.Rows[index];
+            if (index < preview.Rows.Count)
+                row.Height = preview.Rows[index].Height;
             row.Tag = new KeyValuePair<SpecRule, List<PackingItem>>(rule, items);
             string products = String.Join("、", items.Select(item => item.Product).Distinct());
             foreach (DataGridViewCell cell in row.Cells)
@@ -311,20 +339,12 @@ namespace TuichePacking
         private const int DispatchColumn = 0;
         private const int BoxColumn = 5;
 
-        private object Group(int row, int column)
-        {
-            var box = Rows[row].Tag as PackingBox;
-            if (box == null)
-                return null;
-            return column == DispatchColumn ? (object)box.DispatchNumber : box;
-        }
-
         protected override void OnCellPainting(DataGridViewCellPaintingEventArgs e)
         {
             base.OnCellPainting(e);
             if (e.RowIndex < 0 || (e.ColumnIndex != BoxColumn && e.ColumnIndex != DispatchColumn) || Rows[e.RowIndex].Tag == null)
                 return;
-            bool end = e.RowIndex + 1 == Rows.Count || !Equals(Group(e.RowIndex + 1, e.ColumnIndex), Group(e.RowIndex, e.ColumnIndex));
+            bool end = e.RowIndex + 1 == Rows.Count || Rows[e.RowIndex + 1].Tag != Rows[e.RowIndex].Tag;
             using (var fill = new SolidBrush(e.ColumnIndex == BoxColumn ? ConsoleUi.Tint : Color.White))
                 e.Graphics.FillRectangle(fill, e.CellBounds);
             using (var border = new Pen(GridColor))
@@ -351,9 +371,9 @@ namespace TuichePacking
         {
             for (int i = first; i < limit;)
             {
-                var group = Group(i, column);
+                var group = Rows[i].Tag;
                 int next = i + 1;
-                while (next < limit && Equals(Group(next, column), group))
+                while (next < limit && Rows[next].Tag == group)
                     next++;
                 if (group != null)
                 {
