@@ -81,13 +81,12 @@ namespace TuichePacking
     public sealed class PackingData
     {
         public List<PackingBox> Boxes { get; set; }
-        public List<string> Imports { get; set; }
         public List<SpecRule> SpecRules { get; set; }
+        public DateTime? LastDispatchTime { get; set; }
 
         public PackingData()
         {
             Boxes = new List<PackingBox>();
-            Imports = new List<string>();
             SpecRules = new List<SpecRule>();
         }
     }
@@ -137,23 +136,19 @@ namespace TuichePacking
                 return new PackingState(path, (PackingData)Serializer.Deserialize(reader));
         }
 
-        internal static void PrepareNumbers(DispatchImport import, IEnumerable<PackingBox> existing)
+        internal static void PrepareNumbers(DispatchImport import, PackingState state)
         {
-            var numbers = new HashSet<string>(existing.Select(box => box.DispatchNumber), StringComparer.Ordinal);
-            var prepared = new HashSet<string>(StringComparer.Ordinal);
-            if (import.Boxes.All(box => !String.IsNullOrEmpty(box.SavedDispatchNumber)
-                && !numbers.Contains(box.SavedDispatchNumber) && prepared.Add(box.SavedDispatchNumber)))
+            DateTime? last = state == null ? null : state.data.LastDispatchTime;
+            if (import.FirstNumberTime.HasValue && (!last.HasValue || import.FirstNumberTime.Value > last.Value))
                 return;
 
-            var stamp = DateTime.Now.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture);
-            string candidate = stamp;
-            int sequence = 1;
-            foreach (var box in import.Boxes)
-            {
-                while (!numbers.Add(candidate))
-                    candidate = stamp + "-" + (++sequence).ToString("00", CultureInfo.InvariantCulture);
-                box.SavedDispatchNumber = candidate;
-            }
+            long ticks = DateTime.Now.Ticks;
+            var stamp = new DateTime(ticks - ticks % TimeSpan.TicksPerMillisecond);
+            if (last.HasValue && stamp <= last.Value)
+                stamp = last.Value.AddMilliseconds(1);
+            import.FirstNumberTime = stamp;
+            for (int index = 0; index < import.Boxes.Count; index++)
+                import.Boxes[index].SavedDispatchNumber = stamp.AddMilliseconds(index).ToString("yyMMdd_HHmmssfff", CultureInfo.InvariantCulture);
         }
 
         internal static string BoxTotals(IEnumerable<PackingBox> boxes)
@@ -169,34 +164,24 @@ namespace TuichePacking
             return UInt64.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out number) ? number : UInt64.MaxValue;
         }
 
-        public bool Import(DispatchImport import)
+        public void Import(DispatchImport import)
         {
-            if (data.Imports.Contains(import.Digest))
-                return false;
-            var existing = new HashSet<Tuple<string, string, string, int>>(data.Boxes.Select(Key));
-            foreach (var box in import.Boxes)
-                if (!existing.Add(Key(box)))
-                    throw new InvalidOperationException("配货单与已有箱任务重复：箱号 " + box.Label);
-            PrepareNumbers(import, data.Boxes);
+            PrepareNumbers(import, this);
             foreach (var box in import.Boxes)
                 box.DispatchDigest = import.Digest;
+            var previousBoxes = data.Boxes;
             var previousRules = data.SpecRules;
+            var previousNumberTime = data.LastDispatchTime;
+            data.Boxes = import.Boxes;
             if (import.SpecRules != null)
                 data.SpecRules = import.SpecRules;
-            data.Boxes.AddRange(import.Boxes);
-            data.Imports.Add(import.Digest);
+            data.LastDispatchTime = import.FirstNumberTime.Value.AddMilliseconds(import.Boxes.Count - 1);
             SaveOrUndo(delegate
             {
-                data.Imports.RemoveAt(data.Imports.Count - 1);
-                data.Boxes.RemoveRange(data.Boxes.Count - import.Boxes.Count, import.Boxes.Count);
+                data.Boxes = previousBoxes;
                 data.SpecRules = previousRules;
-            });
-            return true;
-        }
-
-        private static Tuple<string, string, string, int> Key(PackingBox box)
-        {
-            return Tuple.Create(box.Order, box.Store, box.Number, box.Occurrence);
+                data.LastDispatchTime = previousNumberTime;
+            }, path + ".previous-import");
         }
 
         public void Count(PackingBox box, PackingItem item, int delta, decimal? grams)
@@ -276,7 +261,7 @@ namespace TuichePacking
             SaveOrUndo(delegate { box.Completed = null; });
         }
 
-        private void SaveOrUndo(Action rollback)
+        private void SaveOrUndo(Action rollback, string backupPath = null)
         {
             try
             {
@@ -290,7 +275,7 @@ namespace TuichePacking
                         stream.Flush(true);
                     }
                     if (File.Exists(path))
-                        File.Replace(temporary, path, path + ".bak");
+                        File.Replace(temporary, path, backupPath ?? path + ".bak");
                     else
                         File.Move(temporary, path);
                 }

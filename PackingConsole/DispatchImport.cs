@@ -17,6 +17,7 @@ namespace TuichePacking
         public List<PackingBox> Boxes { get; private set; }
         public string Digest { get; private set; }
         internal List<SpecRule> SpecRules { get; set; }
+        internal DateTime? FirstNumberTime { get; set; }
 
         public static DispatchImport Read(string path)
         {

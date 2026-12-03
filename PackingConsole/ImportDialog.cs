@@ -10,6 +10,7 @@ namespace TuichePacking
 {
     internal sealed class ImportDialog : Form
     {
+        private const int DeleteSpecColumn = 5;
         private readonly DataGridView preview = ConsoleUi.Grid(new BoxPreviewGrid(), "配货单号", "商品名称", "门店名称", "绳色", "配货数量", "箱号");
         private readonly DataGridView specs = ConsoleUi.Grid("公母", "几两", "最小克重", "最大克重", "绳色");
         private readonly Label totals = ConsoleUi.Label("", ConsoleUi.Ink, true);
@@ -92,9 +93,21 @@ namespace TuichePacking
             rulesHeader.Controls.Add(addSpec, 1, 0);
             panels.Controls.Add(rulesHeader, 0, 0);
             specs.ReadOnly = false;
+            specs.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
             specs.SelectionMode = DataGridViewSelectionMode.CellSelect;
             specs.EditMode = DataGridViewEditMode.EditOnKeystrokeOrF2;
             specs.RowTemplate.Height = 49;
+            specs.Columns.Add(new DataGridViewButtonColumn
+            {
+                HeaderText = "", Text = "删除规格", UseColumnTextForButtonValue = true,
+                AutoSizeMode = DataGridViewAutoSizeColumnMode.None, Width = 34, ReadOnly = true
+            });
+            specs.CellPainting += PaintDeleteButton;
+            specs.CellContentClick += delegate(object sender, DataGridViewCellEventArgs args)
+            {
+                if (args.RowIndex >= 0 && args.ColumnIndex == DeleteSpecColumn)
+                    DeleteSpec(args.RowIndex);
+            };
             panels.Controls.Add(specs, 0, 1);
             panels.Controls.Add(preview, 1, 1);
             form.Controls.Add(panels, 0, 4);
@@ -162,6 +175,15 @@ namespace TuichePacking
                 preview.Columns[3].Width = ropeWidth;
                 preview.Columns[4].Width = countWidth;
                 preview.Columns[5].Width = boxWidth;
+                int deleteWidth = ConsoleUi.Px(drawing, 34);
+                int specWidth = specs.ClientSize.Width - deleteWidth - SystemInformation.VerticalScrollBarWidth - 2;
+                specs.Columns[DeleteSpecColumn].Width = deleteWidth;
+                for (int index = 0; index < DeleteSpecColumn; index++)
+                {
+                    var col = specs.Columns[index];
+                    int header = TextRenderer.MeasureText(drawing, col.HeaderText, specs.ColumnHeadersDefaultCellStyle.Font).Width;
+                    col.Width = Math.Max(header + ConsoleUi.Px(drawing, 6), specWidth / DeleteSpecColumn);
+                }
                 preview.ColumnHeadersHeight = specs.ColumnHeadersHeight = ConsoleUi.Px(drawing, 32);
                 int rowHeight = ConsoleUi.Px(drawing, 49);
                 preview.RowTemplate.MinimumHeight = rowHeight;
@@ -187,7 +209,7 @@ namespace TuichePacking
             try
             {
                 var batch = DispatchImport.Read(path);
-                PackingState.PrepareNumbers(batch, state == null ? Enumerable.Empty<PackingBox>() : state.Boxes);
+                PackingState.PrepareNumbers(batch, state);
                 var rows = batch.Boxes.SelectMany(box => box.Items.Select(item => new
                 {
                     Box = box, Item = item
@@ -204,7 +226,7 @@ namespace TuichePacking
                 totals.Text = PackingState.BoxTotals(batch.Boxes);
                 Batch = batch;
                 feedback.ForeColor = ConsoleUi.Green;
-                feedback.Text = String.Format("✓ 已通过格式校验　{0}　{1} 箱 / {2} 只{3}",
+                feedback.Text = String.Format("✓ 已通过格式校验　{0}　{1} 箱 / {2} 只{3}　·　确认后替换当前任务和流水",
                     Path.GetFileName(path), batch.Boxes.Count, batch.Boxes.Sum(box => box.Target),
                     rows.Length > 100 ? "　·　显示前 100 条明细" : "");
                 confirm.Enabled = addSpec.Enabled = true;
@@ -259,6 +281,39 @@ namespace TuichePacking
             string products = String.Join("、", items.Select(item => item.Product).Distinct());
             foreach (DataGridViewCell cell in row.Cells)
                 cell.ToolTipText = products;
+            row.Cells[DeleteSpecColumn].ToolTipText = "删除这条规格配置";
+        }
+
+        private void DeleteSpec(int index)
+        {
+            if (!specs.EndEdit())
+                return;
+            var rule = (KeyValuePair<SpecRule, List<PackingItem>>)specs.Rows[index].Tag;
+            foreach (var item in rule.Value)
+                item.ConfiguredSpec = null;
+            specs.Rows.RemoveAt(index);
+            LayoutPreviewColumns();
+        }
+
+        private void PaintDeleteButton(object sender, DataGridViewCellPaintingEventArgs e)
+        {
+            if (e.RowIndex < 0 || e.ColumnIndex != DeleteSpecColumn)
+                return;
+            bool selected = (e.State & DataGridViewElementStates.Selected) != 0;
+            using (var brush = new SolidBrush(selected ? e.CellStyle.SelectionBackColor : e.CellStyle.BackColor))
+                e.Graphics.FillRectangle(brush, e.CellBounds);
+            e.Paint(e.ClipBounds, DataGridViewPaintParts.Border | DataGridViewPaintParts.Focus);
+            int size = ConsoleUi.Px(e.Graphics, 12);
+            int left = e.CellBounds.Left + (e.CellBounds.Width - size) / 2;
+            int lid = e.CellBounds.Top + (e.CellBounds.Height - size) / 2;
+            int inset = ConsoleUi.Px(e.Graphics, 2);
+            using (var pen = new Pen(ConsoleUi.Muted, ConsoleUi.Px(e.Graphics, 1)))
+            {
+                e.Graphics.DrawRectangle(pen, left + inset, lid + inset, size - 2 * inset, size - inset);
+                e.Graphics.DrawLine(pen, left, lid, left + size, lid);
+                e.Graphics.DrawLine(pen, left + size / 3, lid - inset, left + size * 2 / 3, lid - inset);
+            }
+            e.Handled = true;
         }
 
         private void AddSpec()

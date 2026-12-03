@@ -227,6 +227,11 @@ namespace TuichePacking
         internal ConsoleFlow() { DoubleBuffered = true; }
     }
 
+    internal sealed class TaskViewport : Panel
+    {
+        internal TaskViewport() { DoubleBuffered = true; }
+    }
+
     internal sealed class ConsoleButton : Button
     {
         internal ConsoleButton() { DoubleBuffered = true; }

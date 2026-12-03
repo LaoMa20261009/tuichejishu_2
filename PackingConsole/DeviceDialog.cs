@@ -202,8 +202,8 @@ namespace TuichePacking
             var cameras = ConsoleUi.Table(2, 1);
             cameras.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             cameras.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            cameras.Controls.Add(Camera("工业相机 1（顶部主摄）", cameraOne, previewOne, previewTwo), 0, 0);
-            cameras.Controls.Add(Camera("工业相机 2（侧角辅摄）", cameraTwo, previewTwo, previewOne), 1, 0);
+            cameras.Controls.Add(Camera("相机1（顶部主摄）", cameraOne, previewOne, previewTwo), 0, 0);
+            cameras.Controls.Add(Camera("相机2（侧角辅摄）", cameraTwo, previewTwo, previewOne), 1, 0);
             layout.Controls.Add(cameras, 0, 2);
             var cameraActions = ConsoleUi.Table(1, 2);
             cameraActions.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));

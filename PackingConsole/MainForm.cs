@@ -13,9 +13,9 @@ namespace TuichePacking
         private enum TaskFilter { Pending, Completed, All }
         private const int SpecsPerPage = 5;
         private readonly PackingState state;
-        private readonly FlowLayoutPanel tasks = new ConsoleFlow
+        private readonly Panel tasks = new TaskViewport
         {
-            Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false,
+            Dock = DockStyle.Fill,
             AutoScroll = true, Padding = new Padding(9, 8, 8, 0), BackColor = ConsoleUi.Canvas
         };
         private readonly FlowLayoutPanel specs = new ConsoleFlow
@@ -36,8 +36,8 @@ namespace TuichePacking
         private readonly Label progressLabel = ConsoleUi.Label("", ConsoleUi.Blue, true);
         private readonly Label status = ConsoleUi.Label("", ConsoleUi.Muted);
         private readonly DeviceTag scaleChip = new DeviceTag("电子秤");
-        private readonly DeviceTag cameraOne = new DeviceTag("工业相机 1");
-        private readonly DeviceTag cameraTwo = new DeviceTag("工业相机 2");
+        private readonly DeviceTag cameraOne = new DeviceTag("相机1");
+        private readonly DeviceTag cameraTwo = new DeviceTag("相机2");
         private readonly CameraPreview[] cameraPreviews = { new CameraPreview(), new CameraPreview() };
         private readonly UsbCamera[] homeCameras = new UsbCamera[2];
         private bool configuringCameras, closing;
@@ -72,13 +72,16 @@ namespace TuichePacking
         private PackingItem ledgerItem;
         private int ledgerCount;
         private readonly Dictionary<PackingBox, ConsoleCard> taskCards = new Dictionary<PackingBox, ConsoleCard>();
+        private PackingBox[] filteredTasks = new PackingBox[0];
+        private int[] taskOffsets = { 0 };
+        private bool layingOutTasks;
         private readonly Dictionary<PackingItem, ConsoleCard> specCards = new Dictionary<PackingItem, ConsoleCard>();
         private Label emptyTasks;
 
         internal MainForm(PackingState state)
         {
             this.state = state;
-            Text = "螃蟹装箱计数系统 3.1";
+            Text = "螃蟹装箱计数系统 3.2";
             SuspendLayout();
             ConsoleUi.ConfigureForm(this);
             StartPosition = FormStartPosition.CenterScreen;
@@ -107,7 +110,9 @@ namespace TuichePacking
             allTab.Click += delegate { ShowTasks(TaskFilter.All); };
             previousSpecs.Click += delegate { ShowSpecPage(specPage - 1); };
             nextSpecs.Click += delegate { ShowSpecPage(specPage + 1); };
-            tasks.SizeChanged += delegate { SizeTaskCards(); };
+            tasks.SizeChanged += delegate { LayoutTaskViewport(); };
+            tasks.Scroll += delegate { LayoutTaskViewport(); };
+            tasks.MouseWheel += delegate { LayoutTaskViewport(); };
             add.Click += delegate { Guard(delegate { Record(1); }); };
             remove.Click += delegate { Guard(delegate { Record(-1); }); };
             clearLedger.Click += delegate { Guard(ClearLedger); };
@@ -119,6 +124,7 @@ namespace TuichePacking
             {
                 layoutScaled = true;
                 ConsoleUi.FitToDesktop(this);
+                Render();
                 try
                 {
                     var saved = DeviceSettings.Read();
@@ -178,24 +184,33 @@ namespace TuichePacking
 
         private Control BuildScaleBar()
         {
-            var layout = ConsoleUi.Table(7, 1);
+            var layout = ConsoleUi.Table(6, 1);
             foreach (var width in new[] { 118, 118 })
                 layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, width));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            foreach (var width in new[] { 83, 94, 168, 91 })
+            foreach (var width in new[] { 94, 168, 91 })
                 layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, width));
             layout.Controls.Add(BuildCameraTile(0), 0, 0);
             layout.Controls.Add(BuildCameraTile(1), 1, 0);
             sampleRate.Padding = new Padding(5, 0, 0, 0);
             layout.Controls.Add(sampleRate, 2, 0);
-            layout.Controls.Add(ConsoleUi.Label("实时称重", ConsoleUi.Ink, true), 3, 0);
-            layout.Controls.Add(stableStatus, 4, 0);
+            layout.Controls.Add(stableStatus, 3, 0);
+            var reading = ConsoleUi.Table(1, 2);
+            reading.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            reading.RowStyles.Add(new RowStyle(SizeType.Absolute, 19));
             weight.TextAlign = ContentAlignment.MiddleCenter;
+            weight.Margin = Padding.Empty;
             weight.Font = ConsoleUi.WeightFont;
-            layout.Controls.Add(weight, 5, 0);
+            reading.Controls.Add(weight, 0, 0);
+            var readingLabel = ConsoleUi.Label("实时称重", ConsoleUi.Muted);
+            readingLabel.Font = ConsoleUi.CompactFont;
+            readingLabel.TextAlign = ContentAlignment.MiddleCenter;
+            readingLabel.Margin = Padding.Empty;
+            reading.Controls.Add(readingLabel, 0, 1);
+            layout.Controls.Add(reading, 4, 0);
             tare.Anchor = AnchorStyles.None;
             tare.Width = 83;
-            layout.Controls.Add(tare, 6, 0);
+            layout.Controls.Add(tare, 5, 0);
             return Surface(layout, new Padding(0, 2, 0, 10), new Padding(10, 3, 10, 3));
         }
 
@@ -205,7 +220,7 @@ namespace TuichePacking
             tile.Margin = new Padding(0, 0, 6, 0);
             tile.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 48));
             tile.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            var title = ConsoleUi.Button("工业\n相机 " + (lane + 1));
+            var title = ConsoleUi.Button(CameraTitle(lane));
             title.AccessibleName = "放大" + CameraTitle(lane);
             title.Dock = DockStyle.Fill;
             title.Font = ConsoleUi.CompactFont;
@@ -224,7 +239,7 @@ namespace TuichePacking
 
         private static string CameraTitle(int lane)
         {
-            return "工业相机 " + (lane + 1);
+            return "相机" + (lane + 1);
         }
 
         private Control BuildTasks()
@@ -363,7 +378,8 @@ namespace TuichePacking
         {
             var bar = new Panel { Dock = DockStyle.Bottom, Height = 48, BackColor = ConsoleUi.Canvas };
             var label = ConsoleUi.Label("模拟存放", ConsoleUi.Ink, true);
-            var weightLabel = ConsoleUi.Label("重量（克）", ConsoleUi.Ink, true);
+            var weightLabel = new FittedReadout { Text = "重量（克）", ForeColor = ConsoleUi.Ink,
+                Font = ConsoleUi.BoldFont, TextAlign = ContentAlignment.MiddleLeft };
             label.Dock = DockStyle.None;
             weightLabel.Dock = DockStyle.None;
             status.Dock = DockStyle.None;
@@ -389,7 +405,7 @@ namespace TuichePacking
                 left = packingMode.Right + gap;
                 if (!AutomaticMode)
                 {
-                    weightLabel.SetBounds(left, gap, LayoutPixels(65), height);
+                    weightLabel.SetBounds(left, gap, LayoutPixels(79), height);
                     left = weightLabel.Right + gap;
                     operationWeight.SetBounds(left, (row - operationWeight.PreferredHeight) / 2, LayoutPixels(91), operationWeight.PreferredHeight);
                     left = operationWeight.Right + gap;
@@ -429,7 +445,7 @@ namespace TuichePacking
             if (taskFilter == filter)
                 return;
             taskFilter = filter;
-            Render();
+            Render(true);
         }
 
         private void ShowSpecPage(int page)
@@ -440,49 +456,23 @@ namespace TuichePacking
             RenderWork();
         }
 
-        private void Render()
+        private void Render(bool revealCurrent = false)
         {
-            var visible = state.Boxes.Where(box => taskFilter == TaskFilter.All ||
+            filteredTasks = state.Boxes.Where(box => taskFilter == TaskFilter.All ||
                 box.Completed.HasValue == (taskFilter == TaskFilter.Completed)).ToArray();
-            if (!visible.Contains(currentBox))
-                Choose(visible.FirstOrDefault(), null);
-            tasks.SuspendLayout();
-            try
+            int selected = Array.IndexOf(filteredTasks, currentBox);
+            if (selected < 0)
             {
-                var membership = new HashSet<PackingBox>(visible);
-                foreach (var box in taskCards.Keys.Where(box => !membership.Contains(box)).ToArray())
-                {
-                    taskCards[box].Dispose();
-                    taskCards.Remove(box);
-                }
-                foreach (var box in visible)
-                {
-                    if (!taskCards.ContainsKey(box))
-                    {
-                        var card = TaskCard(box);
-                        ScaleNewControl(card);
-                        taskCards.Add(box, card);
-                        tasks.Controls.Add(card);
-                    }
-                    taskCards[box].UpdateContent();
-                }
-                if (visible.Length == 0 && emptyTasks == null)
-                {
-                    emptyTasks = ConsoleUi.Label("", ConsoleUi.Muted);
-                    emptyTasks.Dock = DockStyle.None;
-                    emptyTasks.Height = 42;
-                    ScaleNewControl(emptyTasks);
-                    tasks.Controls.Add(emptyTasks);
-                }
-                if (emptyTasks != null)
-                {
-                    emptyTasks.Visible = visible.Length == 0;
-                    emptyTasks.Text = taskFilter == TaskFilter.Completed ? "暂无已装箱任务"
-                        : taskFilter == TaskFilter.Pending ? "暂无待装箱任务" : "暂无配货任务，请导入配货单";
-                }
-                SizeTaskCards();
+                Choose(filteredTasks.FirstOrDefault(), null);
+                revealCurrent = true;
             }
-            finally { tasks.ResumeLayout(); }
+            taskOffsets = new int[filteredTasks.Length + 1];
+            for (int i = 0; i < filteredTasks.Length; i++)
+                taskOffsets[i + 1] = taskOffsets[i] + TaskHeight(TaskCardHeight(filteredTasks[i])) + TaskHeight(8);
+            tasks.AutoScrollMinSize = new Size(0, taskOffsets[filteredTasks.Length] + tasks.Padding.Vertical);
+            if (revealCurrent)
+                tasks.AutoScrollPosition = new Point(0, taskOffsets[Math.Max(0, selected)]);
+            LayoutTaskViewport();
             StyleTab(pendingTab, taskFilter == TaskFilter.Pending);
             StyleTab(doneTab, taskFilter == TaskFilter.Completed);
             StyleTab(allTab, taskFilter == TaskFilter.All);
@@ -505,16 +495,82 @@ namespace TuichePacking
             }
         }
 
-        private static void ReplaceCards(FlowLayoutPanel panel)
+        private static void ReplaceCards(Control panel)
         {
             while (panel.Controls.Count > 0)
                 panel.Controls[0].Dispose();
         }
 
-        private void SizeTaskCards()
+        private int TaskHeight(int logical)
         {
-            foreach (Control card in tasks.Controls)
-                card.Width = Math.Max(200, tasks.ClientSize.Width - tasks.Padding.Horizontal - SystemInformation.VerticalScrollBarWidth - 3);
+            return (int)Math.Round(logical * LayoutDpi.Height / 96f);
+        }
+
+        private static int TaskCardHeight(PackingBox box)
+        {
+            return 117 + 26 * Math.Min(box.Items.Count, SpecsPerPage + 1);
+        }
+
+        private void LayoutTaskViewport()
+        {
+            if (layingOutTasks || closing || tasks.ClientSize.Height < 1)
+                return;
+            layingOutTasks = true;
+            tasks.SuspendLayout();
+            try
+            {
+                int top = -tasks.AutoScrollPosition.Y;
+                int start = Array.BinarySearch(taskOffsets, Math.Max(0, top - tasks.Padding.Top));
+                if (start < 0)
+                    start = Math.Max(0, ~start - 1);
+                int end = start;
+                while (end < filteredTasks.Length && taskOffsets[end] < top + tasks.ClientSize.Height)
+                    end++;
+                var visible = new HashSet<PackingBox>();
+                for (int i = start; i < end; i++)
+                    visible.Add(filteredTasks[i]);
+                foreach (var box in taskCards.Keys.Where(box => !visible.Contains(box)).ToArray())
+                {
+                    taskCards[box].Dispose();
+                    taskCards.Remove(box);
+                }
+
+                int width = Math.Max(1, tasks.ClientSize.Width - tasks.Padding.Horizontal - SystemInformation.VerticalScrollBarWidth - 3);
+                for (int i = start; i < end; i++)
+                {
+                    var box = filteredTasks[i];
+                    ConsoleCard card;
+                    if (!taskCards.TryGetValue(box, out card))
+                    {
+                        card = TaskCard(box);
+                        ScaleNewControl(card);
+                        taskCards.Add(box, card);
+                        tasks.Controls.Add(card);
+                    }
+                    card.TabIndex = i;
+                    card.SetBounds(tasks.Padding.Left, tasks.Padding.Top + taskOffsets[i] - top,
+                        width, TaskHeight(TaskCardHeight(box)));
+                    card.UpdateContent();
+                }
+                if (filteredTasks.Length == 0 && emptyTasks == null)
+                {
+                    emptyTasks = ConsoleUi.Label("", ConsoleUi.Muted);
+                    emptyTasks.Dock = DockStyle.None;
+                    tasks.Controls.Add(emptyTasks);
+                }
+                if (emptyTasks != null)
+                {
+                    emptyTasks.Visible = filteredTasks.Length == 0;
+                    emptyTasks.SetBounds(tasks.Padding.Left, tasks.Padding.Top, width, TaskHeight(42));
+                    emptyTasks.Text = taskFilter == TaskFilter.Completed ? "暂无已装箱任务"
+                        : taskFilter == TaskFilter.Pending ? "暂无待装箱任务" : "暂无配货任务，请导入配货单";
+                }
+            }
+            finally
+            {
+                tasks.ResumeLayout();
+                layingOutTasks = false;
+            }
         }
 
         private SizeF LayoutDpi
@@ -536,7 +592,7 @@ namespace TuichePacking
             var card = new ConsoleCard
             {
                 Padding = new Padding(10, 6, 10, 6), Margin = new Padding(0, 0, 0, 8),
-                Height = 117 + 26 * (parts.Length + (more ? 1 : 0)),
+                Height = TaskCardHeight(box),
                 Outline = box == currentBox ? ConsoleUi.Blue : ConsoleUi.Line
             };
             var body = ConsoleUi.Table(1, 3 + parts.Length + (more ? 1 : 0));
@@ -595,7 +651,9 @@ namespace TuichePacking
                 if (box == currentBox) return;
                 var previous = currentBox;
                 Choose(box, null);
-                if (previous != null) taskCards[previous].UpdateContent();
+                ConsoleCard previousCard;
+                if (previous != null && taskCards.TryGetValue(previous, out previousCard))
+                    previousCard.UpdateContent();
                 card.UpdateContent();
                 RenderWork();
             });
@@ -836,15 +894,11 @@ namespace TuichePacking
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK || dialog.Batch == null)
                     return;
-                var imported = state.Import(dialog.Batch);
-                status.Text = imported ? "已导入 " + dialog.Batch.Boxes.Count + " 箱" : "此配货单已导入";
-                if (imported)
-                    Choose(dialog.Batch.Boxes[0], null);
-                if (imported)
-                {
-                    taskFilter = TaskFilter.Pending;
-                    Render();
-                }
+                state.Import(dialog.Batch);
+                Choose(dialog.Batch.Boxes[0], null);
+                taskFilter = TaskFilter.Pending;
+                Render(true);
+                status.Text = "已替换为本次导入的 " + dialog.Batch.Boxes.Count + " 箱";
             }
         }
 
@@ -878,7 +932,9 @@ namespace TuichePacking
 
         private void RefreshCounts()
         {
-            taskCards[currentBox].UpdateContent();
+            ConsoleCard card;
+            if (taskCards.TryGetValue(currentBox, out card))
+                card.UpdateContent();
             specCards[currentItem].UpdateContent();
             RenderLedger();
         }
