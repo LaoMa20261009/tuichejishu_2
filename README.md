@@ -4,7 +4,7 @@ C# WinForms 上位机。操作员导入配货单后，按箱和商品规格记�
 
 ## Windows 运行与 Visual Studio 2012 开发
 
-- 双击下载包中的 TuichePacking-3.3.exe 即可打开桌面窗口。软件为 32 位程序，可在 32 位或 64 位 Windows 上运行。需 .NET Framework 4.5 或兼容的更高 4.x 版本，Windows 10/11 通常已经包含相应运行时。
+- 双击下载包中的 TuichePacking-3.4.exe 即可打开桌面窗口。软件为 32 位程序，可在 32 位或 64 位 Windows 上运行。需 .NET Framework 4.5 或兼容的更高 4.x 版本，Windows 10/11 通常已经包含相应运行时。
 - Visual Studio 2012 中打开仓库根目录的 TuichePacking.sln，选择「生成解决方案」或按 F5。项目使用传统 csproj、C# 5 和 .NET Framework 4.5。
 - Release 输出为 PackingConsole/bin/Release/TuichePacking.exe。ExcelDataReader 3.6.0 存在仓库中并嵌入 EXE，可离线编译，分发时只需 EXE。许可证在 PackingConsole/lib/ExcelDataReader-LICENSE.txt。
 
@@ -22,9 +22,10 @@ C# WinForms 上位机。操作员导入配货单后，按箱和商品规格记�
 
 ## 装箱语音播报
 
-- 右上角「业务配置」可分别启用数量、规格完成、整箱完成播报，设置语音、音量、语速和完成文案，并试听。系统优先选用 Windows 中文桌面语音。
-- 放入和取出按经过的每个数量依次播报。例：由 9 只取出 3 只，依次播报 8、7、6。规格由未满变为装满时，默认播报「母蟹红绳完成」一类提示。最后一个规格达到目标时再播报「3号箱完成」一类提示。
-- 手动存放和称重自动都在装箱流水保存后触发播报。语音配置保存在工位电脑的 `business-speech.xml` 中。
+- 右上角「业务配置」可以选择三种内置离线普通话音色，或 Windows 已安装的中文语音。每类播报可独立开关、试听，可调整语速、音量和完成文案。
+- 放入和取出按经过的数量逐个播报。例：由 2 只放入 3 只，依次播报 3、4、5。规格装满时先播数量，再播完成。最后一个规格达到目标时，再播整箱完成。
+- 确认清空装箱流水并保存成功后，默认播报「0」，也可在业务配置中修改文案或关闭该类播报。
+- 手动存放和称重自动都在流水成功保存后触发播报。音色和播报配置保存在工位电脑的 `business-speech.xml`。内置普通话由独立的 eSpeak NG 1.52.0 程序生成。[组件来源和许可证](PackingConsole/lib/eSpeak-NG-NOTICE.txt)
 
 ## 顶尖 OS2 / PBX 电子秤
 

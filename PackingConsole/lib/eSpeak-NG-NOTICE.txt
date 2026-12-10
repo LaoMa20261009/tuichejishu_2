@@ -1,0 +1,12 @@
+Windows offline Mandarin uses eSpeak NG 1.52.0, distributed under GPL-3.0-or-later.
+Copyright (C) eSpeak NG contributors. See eSpeak-NG-LICENSE.txt.
+
+The original corresponding eSpeak NG source for this release is available for free at:
+https://codeload.github.com/espeak-ng/espeak-ng/tar.gz/refs/tags/1.52.0
+
+The app runs eSpeak NG as a separate command-line process. MandarinRuntime.zip
+contains unmodified 32-bit and 64-bit builds of espeak-ng.exe plus selected pronunciation
+data and voice definitions. The build and archive recipe is tools/build-mandarin-runtime.sh
+in the application's source repository. Its inputs are the upstream source archive
+and the data extracted with 7-Zip from the official eSpeak NG 1.52.0 installer:
+https://github.com/espeak-ng/espeak-ng/releases/download/1.52.0/espeak-ng.msi

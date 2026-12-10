@@ -43,6 +43,7 @@
     <Compile Include="MainForm.cs" />
     <Compile Include="BusinessDialog.cs" />
     <Compile Include="PackingSpeech.cs" />
+    <Compile Include="MandarinSpeech.cs" />
     <Compile Include="ConsoleUi.cs" />
     <Compile Include="ScaleReading.cs" />
     <Compile Include="ScaleConnection.cs" />
@@ -59,6 +60,15 @@
     <None Include="lib\ExcelDataReader-LICENSE.txt" />
     <EmbeddedResource Include="lib\ExcelDataReader-LICENSE.txt">
       <LogicalName>TuichePacking.ExcelDataReader-LICENSE.txt</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="lib\MandarinRuntime.zip">
+      <LogicalName>TuichePacking.MandarinRuntime.zip</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="lib\eSpeak-NG-LICENSE.txt">
+      <LogicalName>TuichePacking.eSpeak-NG-LICENSE.txt</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="lib\eSpeak-NG-NOTICE.txt">
+      <LogicalName>TuichePacking.eSpeak-NG-NOTICE.txt</LogicalName>
     </EmbeddedResource>
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />

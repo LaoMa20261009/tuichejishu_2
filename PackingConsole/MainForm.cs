@@ -84,7 +84,7 @@ namespace TuichePacking
         internal MainForm(PackingState state)
         {
             this.state = state;
-            Text = "螃蟹装箱计数系统 3.3";
+            Text = "螃蟹装箱计数系统 3.4";
             SuspendLayout();
             ConsoleUi.ConfigureForm(this);
             StartPosition = FormStartPosition.CenterScreen;
@@ -879,9 +879,10 @@ namespace TuichePacking
 
         private void InsertLedgerEntry(CountEntry entry, int runningCount, decimal runningWeight, bool prepend)
         {
-            var first = runningCount - entry.Delta + 1;
-            var index = entry.Delta < 0 ? "调整纠错" : entry.Delta == 1
-                ? "第 " + runningCount + " 只" : String.Format("第 {0}–{1} 只", first, runningCount);
+            int before = runningCount - entry.Delta;
+            int first = Math.Min(before, runningCount) + 1;
+            int last = Math.Max(before, runningCount);
+            string index = first == last ? "第" + first + "只" : String.Format("第{0}–{1}只", first, last);
             object[] values = { index, entry.Time.ToLocalTime().ToString("HH:mm:ss"),
                 entry.Delta > 0 ? "+ 放入装箱" : "− 取出螃蟹", entry.Delta.ToString("+0;-0") + " 只",
                 entry.Grams.HasValue ? entry.Grams.Value.ToString("+0.0#;-0.0#") + " g" : "—",
@@ -891,6 +892,7 @@ namespace TuichePacking
             else
                 ledger.Rows.Add(values);
             var row = ledger.Rows[prepend ? 0 : ledger.Rows.Count - 1];
+            row.Tag = entry.Delta < 0;
             row.Height = Math.Max(ledger.RowTemplate.Height, LayoutPixels(46));
             row.Cells[5].ToolTipText = "按本规格的重量变动累计，取完后归零。";
             row.Cells[2].Style.ForeColor = row.Cells[3].Style.ForeColor = entry.Delta < 0 ? ConsoleUi.Red : ConsoleUi.Green;
@@ -937,11 +939,13 @@ namespace TuichePacking
                 return;
             int after = currentItem.Actual;
             bool boxFull = after == currentItem.Target && currentBox.Actual == currentBox.Target;
-            try
-            {
-                speech.Enqueue(speechSettings, speechSettings.ForMovement(before, after, currentItem.Target,
-                    currentSpec.Sex, currentSpec.Rope, currentBox.Label, boxFull), ReportSpeechError);
-            }
+            Announce(speechSettings.ForMovement(before, after, currentItem.Target,
+                currentSpec.Sex, currentSpec.Rope, currentBox.Label, boxFull));
+        }
+
+        private void Announce(IEnumerable<string> messages)
+        {
+            try { speech.Enqueue(speechSettings, messages, ReportSpeechError); }
             catch (Exception error) { ReportSpeechError(error.Message); }
         }
 
@@ -978,6 +982,8 @@ namespace TuichePacking
             baseline = null;
             automaticPacking.Reset();
             status.Text = "流水已清空，可以重新装箱。";
+            if (speechSettings.Enabled && speechSettings.ClearEnabled)
+                Announce(speechSettings.ForClear());
             Render();
         }
 

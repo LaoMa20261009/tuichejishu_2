@@ -304,7 +304,7 @@ namespace TuichePacking
                 return;
             e.Paint(e.CellBounds, DataGridViewPaintParts.Background | DataGridViewPaintParts.Border
                 | DataGridViewPaintParts.SelectionBackground);
-            bool correction = Convert.ToString(Rows[e.RowIndex].Cells[0].Value) == "调整纠错";
+            bool correction = Equals(Rows[e.RowIndex].Tag, true);
             var text = correction ? ConsoleUi.Red : e.ColumnIndex == 0 ? ConsoleUi.Blue : ConsoleUi.Green;
             var tint = correction ? Color.FromArgb(247, 213, 213)
                 : e.ColumnIndex == 0 ? ConsoleUi.Line : ConsoleUi.Mint;

@@ -4,7 +4,6 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Threading;
 using System.Xml;
 using System.Xml.Serialization;
@@ -17,8 +16,10 @@ namespace TuichePacking
         public bool CountEnabled { get; set; }
         public bool SpecEnabled { get; set; }
         public bool BoxEnabled { get; set; }
+        public bool ClearEnabled { get; set; }
         public string SpecMessage { get; set; }
         public string BoxMessage { get; set; }
+        public string ClearMessage { get; set; }
         public string VoiceId { get; set; }
         public int Rate { get; set; }
         public int Volume { get; set; }
@@ -27,10 +28,11 @@ namespace TuichePacking
 
         public SpeechSettings()
         {
-            Enabled = CountEnabled = SpecEnabled = BoxEnabled = true;
+            Enabled = CountEnabled = SpecEnabled = BoxEnabled = ClearEnabled = true;
             SpecMessage = "{公母}{绳色}完成";
             BoxMessage = "{箱号}号箱完成";
-            VoiceId = "";
+            ClearMessage = "0";
+            VoiceId = MandarinSpeech.DefaultVoiceId;
             Rate = 1;
             Volume = 100;
         }
@@ -85,38 +87,36 @@ namespace TuichePacking
         {
             if (!Enabled || before == after)
                 yield break;
+            bool reachedTarget = before < target && after == target;
+            bool specComplete = reachedTarget && SpecEnabled;
+            bool boxComplete = reachedTarget && boxFull && BoxEnabled;
             if (CountEnabled)
             {
-                var words = new StringBuilder();
                 int step = Math.Sign(after - before);
-                int inChunk = 0;
                 for (int count = before; count != after;)
                 {
                     count += step;
-                    if (inChunk > 0)
-                        words.Append('，');
-                    words.Append(count.ToString(CultureInfo.InvariantCulture));
-                    if (++inChunk == 12 || count == after)
-                    {
-                        yield return words.ToString();
-                        words.Clear();
-                        inChunk = 0;
-                    }
+                    yield return count.ToString(CultureInfo.InvariantCulture);
                 }
             }
-            if (before < target && after == target)
-            {
-                if (SpecEnabled)
-                    yield return SpecText(sex, rope);
-                if (BoxEnabled && boxFull)
-                    yield return BoxText(box);
-            }
+            else if (specComplete || boxComplete)
+                yield return after.ToString(CultureInfo.InvariantCulture);
+            if (specComplete)
+                yield return SpecText(sex, rope);
+            if (boxComplete)
+                yield return BoxText(box);
+        }
+
+        internal IEnumerable<string> ForClear()
+        {
+            if (Enabled && ClearEnabled && !String.IsNullOrWhiteSpace(ClearMessage))
+                yield return ClearMessage;
         }
     }
 
     internal sealed class DesktopVoice
     {
-        internal string Id, Name, Language;
+        internal string Id, Name, Language, EngineVoice;
 
         internal int ChinesePriority
         {
@@ -174,23 +174,22 @@ namespace TuichePacking
                 }
             }
             finally { Marshal.ReleaseComObject(tokens); }
-            return found.OrderByDescending(voice => voice.ChinesePriority).ToArray();
+            return found.Where(voice => voice.ChinesePriority > 0).OrderByDescending(voice => voice.ChinesePriority).ToArray();
         }
 
-        internal void Configure(SpeechSettings settings)
+        internal bool Configure(SpeechSettings settings)
         {
             dynamic voice = speaker;
             voice.Volume = Math.Max(0, Math.Min(100, settings.Volume));
             voice.Rate = Math.Max(-10, Math.Min(10, settings.Rate));
             string requested = settings.VoiceId ?? "";
             if (voiceId == requested)
-                return;
+                return true;
 
             var available = Voices();
-            var chosen = available.FirstOrDefault(option => option.Id == requested)
-                ?? available.FirstOrDefault(option => option.ChinesePriority > 0);
+            var chosen = available.FirstOrDefault(option => option.Id == requested);
             if (chosen == null)
-                throw new InvalidOperationException("未找到中文语音。请为 Windows 安装中文语音，或在业务配置中选择可用语音。");
+                return false;
 
             object tokens = voice.GetVoices("", "");
             try
@@ -205,13 +204,13 @@ namespace TuichePacking
                             continue;
                         voice.Voice = token;
                         voiceId = requested;
-                        return;
+                        return true;
                     }
                     finally { Marshal.ReleaseComObject(token); }
                 }
             }
             finally { Marshal.ReleaseComObject(tokens); }
-            throw new InvalidOperationException("所选语音已不可用，请在业务配置中重新选择。");
+            return false;
         }
 
         internal void Speak(string message, Func<bool> cancelled)
@@ -251,7 +250,7 @@ namespace TuichePacking
             if (!WindowsSpeech.Supported)
             {
                 if (completed != null)
-                    completed("语音试听需要 Windows 桌面语音。");
+                    completed("语音播放需要 Windows。");
                 return;
             }
             lock (gate)
@@ -273,6 +272,7 @@ namespace TuichePacking
         private void Play()
         {
             WindowsSpeech voice = null;
+            MandarinSpeech offline = null;
             try
             {
                 while (true)
@@ -291,14 +291,33 @@ namespace TuichePacking
                     string error = null;
                     try
                     {
+                        bool systemVoice = false;
+                        bool needsVoice = true;
                         foreach (string message in job.Messages)
                         {
                             if (WasCancelled(expected))
                                 break;
-                            if (voice == null)
-                                voice = new WindowsSpeech();
-                            voice.Configure(job.Settings);
-                            voice.Speak(message, () => WasCancelled(expected));
+                            if (needsVoice)
+                            {
+                                if (!MandarinSpeech.IsBuiltIn(job.Settings.VoiceId)
+                                    && !String.IsNullOrEmpty(job.Settings.VoiceId))
+                                {
+                                    try
+                                    {
+                                        if (voice == null)
+                                            voice = new WindowsSpeech();
+                                        systemVoice = voice.Configure(job.Settings);
+                                    }
+                                    catch (COMException) { }
+                                }
+                                if (!systemVoice && offline == null)
+                                    offline = new MandarinSpeech();
+                                needsVoice = false;
+                            }
+                            if (systemVoice)
+                                voice.Speak(message, () => WasCancelled(expected));
+                            else
+                                offline.Speak(message, job.Settings, () => WasCancelled(expected));
                         }
                     }
                     catch (Exception exception) { error = exception.Message; }
@@ -310,6 +329,8 @@ namespace TuichePacking
             {
                 if (voice != null)
                     voice.Dispose();
+                if (offline != null)
+                    offline.Dispose();
             }
         }
 
@@ -337,6 +358,8 @@ namespace TuichePacking
                 generation++;
                 Monitor.Pulse(gate);
             }
+            if (worker != null)
+                worker.Join(500);
         }
     }
 }
