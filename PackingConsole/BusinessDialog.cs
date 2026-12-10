@@ -31,7 +31,7 @@ namespace TuichePacking
             Text = "业务配置";
             StartPosition = FormStartPosition.CenterParent;
             ShowInTaskbar = false;
-            ClientSize = new Size(850, 630);
+            ClientSize = new Size(875, 680);
             MinimumSize = new Size(640, 480);
             MaximizeBox = false;
             MinimizeBox = false;
@@ -87,7 +87,7 @@ namespace TuichePacking
             levels.Controls.Add(rate, 3, 0);
             body.Controls.Add(levels, 0, 3);
 
-            var help = FlowLabel("规格完成文案可用 {公母}、{绳色}，整箱完成文案可用 {箱号}。");
+            var help = FlowLabel("规格完成可用 {公母}、{绳色}、{数量}，整箱完成可用 {箱号}。");
             help.ForeColor = ConsoleUi.Muted;
             help.Margin = new Padding(0, 12, 0, 10);
             body.Controls.Add(help, 0, 4);
@@ -104,7 +104,7 @@ namespace TuichePacking
                 events.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             var countExample = FlowLabel("按操作顺序逐只播报，例如 3、4、5");
             AddEventRow(events, 0, count, countExample, () => new[] { "3", "4", "5" });
-            AddEventRow(events, 1, spec, specText, () => new[] { FormSettings().SpecText("母蟹", "红绳") });
+            AddEventRow(events, 1, spec, specText, () => new[] { FormSettings().SpecText("母蟹", "红绳", 30) });
             AddEventRow(events, 2, box, boxText, () => new[] { FormSettings().BoxText("3") });
             AddEventRow(events, 3, clear, clearText, () => new[] { clearText.Text.Trim() });
             body.Controls.Add(events, 0, 5);
@@ -114,6 +114,7 @@ namespace TuichePacking
 
             var save = ConsoleUi.Button("保存生效");
             var cancel = ConsoleUi.Button("取消");
+            save.FitText = true;
             ConsoleUi.Accent(save, ConsoleUi.Blue);
             save.Click += delegate
             {
@@ -128,15 +129,16 @@ namespace TuichePacking
                 Settings = next;
                 DialogResult = DialogResult.OK;
             };
-            save.Size = cancel.Size = new Size(110, 44);
+            save.Size = new Size(164, 50);
+            cancel.Size = new Size(118, 50);
             cancel.DialogResult = DialogResult.Cancel;
             AcceptButton = save;
             CancelButton = cancel;
             var buttons = ConsoleUi.Flow(save, cancel);
             buttons.FlowDirection = FlowDirection.RightToLeft;
             buttons.Dock = DockStyle.Bottom;
-            buttons.Height = 62;
-            buttons.Padding = new Padding(12, 5, 12, 0);
+            buttons.Height = 72;
+            buttons.Padding = new Padding(12, 7, 12, 0);
 
             var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
             scroll.Controls.Add(body);
@@ -180,9 +182,9 @@ namespace TuichePacking
             toggle.Margin = new Padding(0, 6, 16, 6);
             content.Anchor = AnchorStyles.Left | AnchorStyles.Right;
             var preview = ConsoleUi.Button("试听");
-            preview.Size = new Size(78, 42);
+            preview.Size = new Size(88, 48);
             preview.Anchor = AnchorStyles.None;
-            preview.Margin = new Padding(12, 4, 0, 4);
+            preview.Margin = new Padding(12, 7, 0, 7);
             preview.AccessibleName = "试听" + toggle.Text;
             preview.Click += delegate
             {

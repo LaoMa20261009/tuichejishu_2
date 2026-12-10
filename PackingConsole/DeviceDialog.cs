@@ -13,10 +13,11 @@ namespace TuichePacking
 {
     internal sealed class DeviceSettings
     {
+        internal const string AutomaticCamera = "auto";
         internal string Port = "";
         internal int Baud = 9600;
-        internal string Camera1 = "";
-        internal string Camera2 = "";
+        internal string Camera1 = AutomaticCamera;
+        internal string Camera2 = AutomaticCamera;
         internal int Frequency = 20;
         internal decimal Tolerance = 0.05m;
         internal ScaleMode Mode = ScaleMode.Auto;
@@ -27,6 +28,17 @@ namespace TuichePacking
         {
             return String.Equals(Port, other.Port, StringComparison.OrdinalIgnoreCase) && Baud == other.Baud
                 && Mode == other.Mode && ControlLines == other.ControlLines;
+        }
+
+        internal static UsbCamera[] ResolveCameras(UsbCamera[] devices, string firstId, string secondId)
+        {
+            var first = devices.FirstOrDefault(camera => String.Equals(camera.Id, firstId, StringComparison.OrdinalIgnoreCase));
+            var second = devices.FirstOrDefault(camera => String.Equals(camera.Id, secondId, StringComparison.OrdinalIgnoreCase));
+            if (firstId == AutomaticCamera)
+                first = devices.FirstOrDefault(camera => camera != second);
+            if (secondId == AutomaticCamera)
+                second = devices.FirstOrDefault(camera => camera != first);
+            return new[] { first, second };
         }
 
         internal static DeviceSettings Read()
@@ -110,6 +122,7 @@ namespace TuichePacking
         private readonly Button findCameras = ConsoleUi.Button("自动查找 USB 相机");
         private readonly ComboBox cameraOne = List();
         private readonly ComboBox cameraTwo = List();
+        private UsbCamera[] cameraDevices = new UsbCamera[0];
         private readonly CameraPreview previewOne = new CameraPreview();
         private readonly CameraPreview previewTwo = new CameraPreview();
         private readonly Label cameraFeedback = ConsoleUi.Label("");
@@ -202,8 +215,8 @@ namespace TuichePacking
             var cameras = ConsoleUi.Table(2, 1);
             cameras.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             cameras.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            cameras.Controls.Add(Camera("相机1（顶部主摄）", cameraOne, previewOne, previewTwo), 0, 0);
-            cameras.Controls.Add(Camera("相机2（侧角辅摄）", cameraTwo, previewTwo, previewOne), 1, 0);
+            cameras.Controls.Add(Camera("相机1（顶部主摄）", cameraOne, previewOne, previewTwo, 0), 0, 0);
+            cameras.Controls.Add(Camera("相机2（侧角辅摄）", cameraTwo, previewTwo, previewOne, 1), 1, 0);
             layout.Controls.Add(cameras, 0, 2);
             var cameraActions = ConsoleUi.Table(1, 2);
             cameraActions.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
@@ -225,7 +238,8 @@ namespace TuichePacking
             save.Click += delegate
             {
                 var next = Current();
-                if (next.Camera1.Length > 0 && next.Camera1 == next.Camera2)
+                if (next.Camera1.Length > 0 && next.Camera1 != DeviceSettings.AutomaticCamera
+                    && String.Equals(next.Camera1, next.Camera2, StringComparison.OrdinalIgnoreCase))
                 {
                     cameraFeedback.Text = "两路相机请选择不同设备。";
                     return;
@@ -286,7 +300,7 @@ namespace TuichePacking
             return card;
         }
 
-        private static ConsoleCard Camera(string name, ComboBox selector, CameraPreview preview, CameraPreview other)
+        private ConsoleCard Camera(string name, ComboBox selector, CameraPreview preview, CameraPreview other, int lane)
         {
             var body = ConsoleUi.Table(1, 4);
             body.RowStyles.Add(new RowStyle(SizeType.Absolute, 29));
@@ -303,17 +317,29 @@ namespace TuichePacking
             toggle.Anchor = AnchorStyles.Left;
             toggle.Enabled = false;
             body.Controls.Add(toggle, 0, 3);
+            Func<UsbCamera> selectedCamera = () =>
+                DeviceSettings.ResolveCameras(cameraDevices, CameraId(cameraOne), CameraId(cameraTwo))[lane];
+            Action resetPreview = () => preview.Stop(CameraId(selector).Length == 0 ? "已关闭" : "选择 USB 相机后开始预览");
             Action update = delegate
             {
-                var selected = selector.SelectedItem as UsbCamera;
+                var selected = selectedCamera();
                 toggle.Enabled = selected != null && selected.Available;
                 toggle.Text = preview.PlayingCamera == null ? "开始预览" : "停止预览";
             };
-            selector.SelectedIndexChanged += delegate { preview.Stop(); };
+            selector.SelectedIndexChanged += delegate { resetPreview(); };
+            var otherSelector = lane == 0 ? cameraTwo : cameraOne;
+            otherSelector.SelectedIndexChanged += delegate
+            {
+                var selected = selectedCamera();
+                if (preview.PlayingCamera != null && (selected == null || preview.PlayingCamera != selected.Id))
+                    resetPreview();
+                else
+                    update();
+            };
             preview.PreviewChanged += delegate { update(); };
             toggle.Click += delegate
             {
-                var selected = selector.SelectedItem as UsbCamera;
+                var selected = selectedCamera();
                 if (preview.PlayingCamera != null)
                     preview.Stop();
                 else if (selected != null && other.PlayingCamera == selected.Id)
@@ -326,45 +352,44 @@ namespace TuichePacking
 
         private void RefreshCameras(string preferredOne, string preferredTwo)
         {
-            UsbCamera[] devices;
-            try { devices = UsbCamera.Find(); }
+            string scanError = null;
+            try { cameraDevices = UsbCamera.Find(); }
             catch (Exception error)
             {
-                cameraFeedback.Text = "无法扫描 USB 相机：" + error.Message;
-                return;
+                scanError = "无法扫描 USB 相机：" + error.Message;
             }
-            if (preferredOne.Length == 0)
-            {
-                var first = devices.FirstOrDefault(camera => camera.Id != preferredTwo);
-                preferredOne = first == null ? "" : first.Id;
-            }
-            if (preferredTwo.Length == 0)
-            {
-                var second = devices.FirstOrDefault(camera => camera.Id != preferredOne);
-                preferredTwo = second == null ? "" : second.Id;
-            }
-            SetCameras(cameraOne, devices, preferredOne);
-            SetCameras(cameraTwo, devices, preferredTwo);
-            cameraFeedback.Text = devices.Length == 0 ? "未发现由 Windows 识别的 USB 视频设备。"
-                : "发现 " + devices.Length + " 台 USB 相机，可核对安装位置。";
+            SetCameras(cameraOne, cameraDevices, preferredOne);
+            SetCameras(cameraTwo, cameraDevices, preferredTwo);
+            cameraFeedback.Text = scanError ?? (cameraDevices.Length == 0 ? "未发现由 Windows 识别的 USB 视频设备。"
+                : "发现 " + cameraDevices.Length + " 台 USB 相机，可核对安装位置。");
         }
 
         private static void SetCameras(ComboBox selector, UsbCamera[] devices, string preferred)
         {
             selector.Items.Clear();
-            selector.Items.Add("未分配");
+            selector.Items.Add("关闭（未分配）");
+            selector.Items.Add("自动分配");
             selector.Items.AddRange(devices);
-            if (preferred.Length > 0 && !devices.Any(camera => camera.Id == preferred))
-                selector.Items.Add(new UsbCamera { Id = preferred, Name = "原相机未连接" });
-            selector.SelectedItem = selector.Items.OfType<UsbCamera>().FirstOrDefault(camera => camera.Id == preferred);
-            if (selector.SelectedIndex < 0)
-                selector.SelectedIndex = 0;
+            if (preferred.Length == 0 || preferred == DeviceSettings.AutomaticCamera)
+            {
+                selector.SelectedIndex = preferred.Length == 0 ? 0 : 1;
+                return;
+            }
+            var cameraChoice = devices.FirstOrDefault(camera => String.Equals(camera.Id, preferred, StringComparison.OrdinalIgnoreCase));
+            if (cameraChoice == null)
+            {
+                cameraChoice = new UsbCamera { Id = preferred, Name = "原相机未连接" };
+                selector.Items.Add(cameraChoice);
+            }
+            selector.SelectedItem = cameraChoice;
         }
 
         private static string CameraId(ComboBox selector)
         {
             var camera = selector.SelectedItem as UsbCamera;
-            return camera == null ? "" : camera.Id;
+            if (camera != null)
+                return camera.Id;
+            return selector.SelectedIndex == 1 ? DeviceSettings.AutomaticCamera : "";
         }
 
         private void UpdatePorts(string preferred)

@@ -84,7 +84,7 @@ namespace TuichePacking
         internal MainForm(PackingState state)
         {
             this.state = state;
-            Text = "螃蟹装箱计数系统 3.4";
+            Text = "螃蟹装箱计数系统 3.5";
             SuspendLayout();
             ConsoleUi.ConfigureForm(this);
             StartPosition = FormStartPosition.CenterScreen;
@@ -133,6 +133,8 @@ namespace TuichePacking
                 try
                 {
                     var saved = DeviceSettings.Read();
+                    settings.Camera1 = saved.Camera1;
+                    settings.Camera2 = saved.Camera2;
                     ApplySettings(saved, false);
                 }
                 catch (Exception error) { status.Text = "电子秤未连接：" + error.Message; }
@@ -879,10 +881,9 @@ namespace TuichePacking
 
         private void InsertLedgerEntry(CountEntry entry, int runningCount, decimal runningWeight, bool prepend)
         {
-            int before = runningCount - entry.Delta;
-            int first = Math.Min(before, runningCount) + 1;
-            int last = Math.Max(before, runningCount);
-            string index = first == last ? "第" + first + "只" : String.Format("第{0}–{1}只", first, last);
+            string index = entry.Delta > 1
+                ? String.Format("第{0}–{1}只", runningCount - entry.Delta + 1, runningCount)
+                : String.Format("第{0}只", runningCount);
             object[] values = { index, entry.Time.ToLocalTime().ToString("HH:mm:ss"),
                 entry.Delta > 0 ? "+ 放入装箱" : "− 取出螃蟹", entry.Delta.ToString("+0;-0") + " 只",
                 entry.Grams.HasValue ? entry.Grams.Value.ToString("+0.0#;-0.0#") + " g" : "—",
@@ -1090,7 +1091,8 @@ namespace TuichePacking
                         if (camera != null)
                             live.Start(camera);
                         else
-                            live.Stop("相机未连接，请在系统配置中选择 USB 相机");
+                            live.Stop(CameraIsOff(lane) ? "相机已关闭，可在系统配置中启用"
+                                : "相机未连接，请在系统配置中选择 USB 相机");
                     };
                     dialog.ShowDialog(this);
                 }
@@ -1106,31 +1108,35 @@ namespace TuichePacking
         {
             try
             {
-                var devices = UsbCamera.Find();
-                var first = devices.FirstOrDefault(camera => camera.Id == settings.Camera1);
-                var second = devices.FirstOrDefault(camera => camera.Id == settings.Camera2);
-                if (settings.Camera1.Length == 0)
-                    first = devices.FirstOrDefault(camera => camera != second);
-                if (settings.Camera2.Length == 0)
-                    second = devices.FirstOrDefault(camera => camera != first);
-                homeCameras[0] = first;
-                homeCameras[1] = second;
-                SetCameraTag(cameraOne, first);
-                SetCameraTag(cameraTwo, second);
-                UpdateCameraPreview(0);
-                UpdateCameraPreview(1);
+                var devices = CameraIsOff(0) && CameraIsOff(1) ? new UsbCamera[0] : UsbCamera.Find();
+                var assigned = DeviceSettings.ResolveCameras(devices, settings.Camera1, settings.Camera2);
+                for (int lane = 0; lane < assigned.Length; lane++)
+                {
+                    homeCameras[lane] = assigned[lane];
+                    SetCameraTag(lane == 0 ? cameraOne : cameraTwo, assigned[lane], CameraIsOff(lane));
+                    UpdateCameraPreview(lane);
+                }
             }
             catch (Exception)
             {
-                cameraOne.SetConnection("", "检测失败", false);
-                cameraTwo.SetConnection("", "检测失败", false);
                 for (int lane = 0; lane < cameraPreviews.Length; lane++)
                 {
                     homeCameras[lane] = null;
+                    var tag = lane == 0 ? cameraOne : cameraTwo;
+                    bool disabled = CameraIsOff(lane);
+                    if (disabled)
+                        SetCameraTag(tag, null, true);
+                    else
+                        tag.SetConnection("", "检测失败", false);
                     if (lane != expandedCamera && !configuringCameras)
-                        cameraPreviews[lane].Stop("相机检测失败");
+                        cameraPreviews[lane].Stop(disabled ? "已关闭" : "相机检测失败");
                 }
             }
+        }
+
+        private bool CameraIsOff(int lane)
+        {
+            return (lane == 0 ? settings.Camera1 : settings.Camera2).Length == 0;
         }
 
         private void UpdateCameraPreview(int lane)
@@ -1140,16 +1146,16 @@ namespace TuichePacking
             var preview = cameraPreviews[lane];
             var camera = homeCameras[lane];
             if (camera == null)
-                preview.Stop("未连接");
+                preview.Stop(CameraIsOff(lane) ? "已关闭" : "未连接");
             else if (preview.PlayingCamera != camera.Id)
                 preview.Start(camera);
         }
 
-        private void SetCameraTag(DeviceTag tag, UsbCamera camera)
+        private void SetCameraTag(DeviceTag tag, UsbCamera camera, bool disabled)
         {
             var endpoint = camera == null ? "" : String.IsNullOrEmpty(camera.PortName) ? "USB（位置未知）" : camera.PortName;
-            tag.SetConnection(endpoint, camera == null ? "未连接" : "● 已识别", camera != null);
-            tips.SetToolTip(tag, camera == null ? "等待 Windows 识别 USB 相机" :
+            tag.SetConnection(endpoint, disabled ? "已关闭" : camera == null ? "未连接" : "● 已识别", camera != null);
+            tips.SetToolTip(tag, disabled ? "可在系统配置中启用相机" : camera == null ? "等待 Windows 识别 USB 相机" :
                 String.IsNullOrEmpty(camera.Location) ? camera.Name : camera.Name + Environment.NewLine + camera.Location);
         }
 

@@ -23,15 +23,18 @@ namespace TuichePacking
         public string VoiceId { get; set; }
         public int Rate { get; set; }
         public int Volume { get; set; }
+        public int PromptVersion { get; set; }
 
+        private const string DefaultSpecMessage = "{公母}{绳色}{数量}只完成";
+        private const string DefaultClearMessage = "清空";
         private static readonly XmlSerializer Serializer = new XmlSerializer(typeof(SpeechSettings));
 
         public SpeechSettings()
         {
             Enabled = CountEnabled = SpecEnabled = BoxEnabled = ClearEnabled = true;
-            SpecMessage = "{公母}{绳色}完成";
+            SpecMessage = DefaultSpecMessage;
             BoxMessage = "{箱号}号箱完成";
-            ClearMessage = "0";
+            ClearMessage = DefaultClearMessage;
             VoiceId = MandarinSpeech.DefaultVoiceId;
             Rate = 1;
             Volume = 100;
@@ -41,14 +44,24 @@ namespace TuichePacking
         {
             if (!File.Exists(path))
                 return new SpeechSettings();
+            SpeechSettings settings;
             using (var reader = XmlReader.Create(path, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit }))
-                return (SpeechSettings)Serializer.Deserialize(reader);
+                settings = (SpeechSettings)Serializer.Deserialize(reader);
+            if (settings.PromptVersion == 0)
+            {
+                if (settings.SpecMessage == "{公母}{绳色}完成" || settings.SpecMessage == "{公母}{绳色}{数量}完成")
+                    settings.SpecMessage = DefaultSpecMessage;
+                if (settings.ClearMessage == "0")
+                    settings.ClearMessage = DefaultClearMessage;
+            }
+            return settings;
         }
 
         internal void Save(string path)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             string temporary = path + ".tmp";
+            PromptVersion = 1;
             try
             {
                 using (var file = File.Create(temporary))
@@ -70,11 +83,12 @@ namespace TuichePacking
             get { return Path.Combine(Path.GetDirectoryName(PackingState.DefaultPath), "business-speech.xml"); }
         }
 
-        internal string SpecText(string sex, string rope)
+        internal string SpecText(string sex, string rope, int quantity)
         {
             if (String.IsNullOrEmpty(sex) && String.IsNullOrEmpty(rope))
                 sex = "规格";
-            return SpecMessage.Replace("{公母}", sex ?? "").Replace("{绳色}", rope ?? "");
+            return SpecMessage.Replace("{公母}", sex ?? "").Replace("{绳色}", rope ?? "")
+                .Replace("{数量}", quantity.ToString(CultureInfo.InvariantCulture));
         }
 
         internal string BoxText(string box)
@@ -102,7 +116,7 @@ namespace TuichePacking
             else if (specComplete || boxComplete)
                 yield return after.ToString(CultureInfo.InvariantCulture);
             if (specComplete)
-                yield return SpecText(sex, rope);
+                yield return SpecText(sex, rope, after);
             if (boxComplete)
                 yield return BoxText(box);
         }

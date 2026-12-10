@@ -89,7 +89,7 @@ namespace TuichePacking
             };
         }
 
-        internal static Button Button(string text)
+        internal static ConsoleButton Button(string text)
         {
             var button = new ConsoleButton
             {
@@ -234,6 +234,8 @@ namespace TuichePacking
 
     internal sealed class ConsoleButton : Button
     {
+        internal bool FitText;
+
         internal ConsoleButton() { DoubleBuffered = true; }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -252,9 +254,13 @@ namespace TuichePacking
                 e.Graphics.DrawPath(border, path);
             }
             int inset = ConsoleUi.Px(e.Graphics, 4);
-            TextRenderer.DrawText(e.Graphics, Text, Font, Rectangle.Inflate(ClientRectangle, -inset, 0),
-                Enabled ? ForeColor : ConsoleUi.Muted,
-                TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.WordBreak);
+            var textBounds = Rectangle.Inflate(ClientRectangle, -inset, 0);
+            var textColor = Enabled ? ForeColor : ConsoleUi.Muted;
+            const TextFormatFlags centered = TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter;
+            if (FitText)
+                ConsoleUi.DrawFittedText(e.Graphics, Text, Font, textBounds, textColor, centered);
+            else
+                TextRenderer.DrawText(e.Graphics, Text, Font, textBounds, textColor, centered | TextFormatFlags.WordBreak);
             if (Focused && ShowFocusCues)
                 ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(ClientRectangle, -4, -4));
         }
