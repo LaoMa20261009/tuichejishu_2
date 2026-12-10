@@ -37,6 +37,16 @@ namespace TuichePacking
 
         internal static BoxAnalysis Inspect(VideoFrame frame, RectangleF? selectedBox)
         {
+            return InspectFrame(frame, selectedBox, false);
+        }
+
+        internal static BoxAnalysis InspectImage(VideoFrame frame, RectangleF? selectedBox)
+        {
+            return InspectFrame(frame, selectedBox, true);
+        }
+
+        private static BoxAnalysis InspectFrame(VideoFrame frame, RectangleF? selectedBox, bool allowUnboxed)
+        {
             double scale = Math.Min(1.0, 480.0 / Math.Max(frame.Width, frame.Height));
             int width = Math.Max(1, (int)(frame.Width * scale));
             int height = Math.Max(1, (int)(frame.Height * scale));
@@ -87,13 +97,13 @@ namespace TuichePacking
                         new Point(p.X * frame.Width / width, p.Y * frame.Height / height)).ToArray());
                     result.Crabs.AddRange(candidates);
                 }
-                return result;
+                if (openings.Count > 0 || !allowUnboxed)
+                    return result;
             }
-            if (box.Width < 20 || box.Height < 20)
+            var interior = box.IsEmpty ? image : box;
+            if (interior.Width < 20 || interior.Height < 20)
                 return result;
-
-            var interior = box;
-            if (!selectedBox.HasValue)
+            if (!box.IsEmpty && !selectedBox.HasValue)
                 interior.Inflate(-Math.Max(2, box.Width / 24), -Math.Max(2, box.Height / 24));
             var shell = new byte[light.Length];
             for (int y = interior.Top; y < interior.Bottom; y++)

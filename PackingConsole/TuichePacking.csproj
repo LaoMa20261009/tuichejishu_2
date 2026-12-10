@@ -44,6 +44,7 @@
     <Compile Include="BusinessDialog.cs" />
     <Compile Include="VideoAnalysisDialog.cs" />
     <Compile Include="LocalVideoReader.cs" />
+    <Compile Include="StillFrameReader.cs" />
     <Compile Include="CrabVideoAnalysis.cs" />
     <Compile Include="FoamRimDetector.cs" />
     <Compile Include="CrabPileDetector.cs" />

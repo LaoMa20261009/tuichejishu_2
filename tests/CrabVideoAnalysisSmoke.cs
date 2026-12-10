@@ -36,11 +36,31 @@ internal static class CrabVideoAnalysisSmoke
         {
             var frame = ToFrame(image);
             Check(CrabVideoAnalysis.Inspect(frame, null).Box.IsEmpty, "No box with a plain white background");
+            var still = CrabVideoAnalysis.InspectImage(frame, null);
+            Check(still.Box.IsEmpty, "A close-up without foam keeps the box outline empty");
+            ExpectColors(still, RopeColor.Red, RopeColor.Green, RopeColor.White, RopeColor.Unknown);
             var selected = new RectangleF(42f / 480, 42f / 320, 376f / 480, 230f / 320);
             ExpectColors(CrabVideoAnalysis.Inspect(frame, selected), RopeColor.Red, RopeColor.Green, RopeColor.White, RopeColor.Unknown);
         }
+        VerifyStillFile();
         VerifyObliquePile();
-        Console.WriteLine("Box, oblique rim, crowded crabs, repeated colors, white rope, unknown color, manual region and changing color passed.");
+        Console.WriteLine("Still image, box, oblique rim, crowded crabs, repeated colors, white rope, unknown color, manual region and changing color passed.");
+    }
+
+    private static void VerifyStillFile()
+    {
+        string path = Path.GetTempFileName();
+        try
+        {
+            using (var image = MakeScene(true, true, false))
+                image.Save(path, ImageFormat.Png);
+            var frame = StillFrameReader.Read(path);
+            File.Delete(path);
+            var result = CrabVideoAnalysis.InspectImage(frame, null);
+            Check(result.Box == Foam, "Preview and analysis retain the foam opening in an uploaded image");
+            ExpectColors(result, RopeColor.Blue, RopeColor.Green, RopeColor.White, RopeColor.Red);
+        }
+        finally { File.Delete(path); }
     }
 
     private static void VerifyObliquePile()
