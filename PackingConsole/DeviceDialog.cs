@@ -131,7 +131,7 @@ namespace TuichePacking
             this.livePort = livePort;
             SuspendLayout();
             ConsoleUi.ConfigureForm(this);
-            Text = "配置";
+            Text = "系统配置";
             ClientSize = new Size(840, 808);
             StartPosition = FormStartPosition.Manual;
             FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -153,7 +153,7 @@ namespace TuichePacking
             layout.Padding = new Padding(12);
             foreach (int height in new[] { 37, 342, 292, 65 })
                 layout.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
-            layout.Controls.Add(ConsoleUi.Label("⚙　配置", ConsoleUi.Blue, true), 0, 0);
+            layout.Controls.Add(ConsoleUi.Label("系统配置", ConsoleUi.Blue, true), 0, 0);
             var scale = ConsoleUi.Table(2, 11);
             scale.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             scale.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));

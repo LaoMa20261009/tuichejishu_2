@@ -58,6 +58,9 @@ namespace TuichePacking
         private readonly Timer cameraTimer = new Timer { Interval = 600 };
         private readonly ScaleReading scale = new ScaleReading();
         private readonly AutomaticPacking automaticPacking = new AutomaticPacking();
+        private readonly PackingSpeech speech = new PackingSpeech();
+        private SpeechSettings speechSettings = new SpeechSettings();
+        private bool speechWarningShown;
         private DeviceSettings settings = new DeviceSettings();
         private ScaleConnection port;
         private decimal? baseline;
@@ -81,7 +84,7 @@ namespace TuichePacking
         internal MainForm(PackingState state)
         {
             this.state = state;
-            Text = "螃蟹装箱计数系统 3.2";
+            Text = "螃蟹装箱计数系统 3.3";
             SuspendLayout();
             ConsoleUi.ConfigureForm(this);
             StartPosition = FormStartPosition.CenterScreen;
@@ -122,9 +125,11 @@ namespace TuichePacking
             cameraTimer.Tick += delegate { cameraTimer.Stop(); RefreshCameraTags(); };
             Shown += delegate
             {
-                layoutScaled = true;
                 ConsoleUi.FitToDesktop(this);
-                Render();
+                layoutScaled = true;
+                Render(true);
+                try { speechSettings = SpeechSettings.Read(SpeechSettings.PathOnDisk); }
+                catch (Exception error) { status.Text = "语音设置读取失败：" + error.Message; }
                 try
                 {
                     var saved = DeviceSettings.Read();
@@ -133,19 +138,19 @@ namespace TuichePacking
                 catch (Exception error) { status.Text = "电子秤未连接：" + error.Message; }
                 RefreshCameraTags();
             };
-            Render();
             ResumeLayout(true);
         }
 
         private Control BuildHeader()
         {
-            var header = ConsoleUi.Table(6, 1);
+            var header = ConsoleUi.Table(7, 1);
             header.Margin = new Padding(0, 0, 0, 8);
             header.BackColor = Color.White;
-            foreach (var width in new[] { 330, 171, 171, 171 })
+            foreach (var width in new[] { 278, 146, 146, 146 })
                 header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, width));
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 123));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 106));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 116));
             var brand = ConsoleUi.Table(2, 2);
             brand.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 53));
             brand.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -172,13 +177,20 @@ namespace TuichePacking
             header.Controls.Add(scaleChip, 1, 0);
             header.Controls.Add(cameraOne, 2, 0);
             header.Controls.Add(cameraTwo, 3, 0);
-            var hardware = ConsoleUi.Button("⚙  配置");
-            hardware.AccessibleName = "配置";
-            hardware.Width = 105;
+            var business = ConsoleUi.Button("业务配置");
+            business.AccessibleName = "业务配置";
+            business.Width = 101;
+            business.Anchor = AnchorStyles.Right;
+            business.Margin = new Padding(0, 0, 0, 0);
+            business.Click += delegate { Guard(ConfigureBusiness); };
+            header.Controls.Add(business, 5, 0);
+            var hardware = ConsoleUi.Button("系统配置");
+            hardware.AccessibleName = "系统配置";
+            hardware.Width = 101;
             hardware.Anchor = AnchorStyles.Right;
             hardware.Margin = new Padding(0, 0, 10, 0);
             hardware.Click += delegate { Guard(Configure); };
-            header.Controls.Add(hardware, 5, 0);
+            header.Controls.Add(hardware, 6, 0);
             return header;
         }
 
@@ -513,7 +525,7 @@ namespace TuichePacking
 
         private void LayoutTaskViewport()
         {
-            if (layingOutTasks || closing || tasks.ClientSize.Height < 1)
+            if (!layoutScaled || layingOutTasks || closing || tasks.ClientSize.Height < 1)
                 return;
             layingOutTasks = true;
             tasks.SuspendLayout();
@@ -631,7 +643,8 @@ namespace TuichePacking
                 body.Controls.Add(ConsoleUi.Label("另有 " + (box.Items.Count - parts.Length) + " 种规格，可在右侧切换查看"), 0, row++);
             var taskProgress = new ConsoleBadge
             {
-                Dock = DockStyle.Fill, BackColor = ConsoleUi.Tint, ForeColor = ConsoleUi.Blue,
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                Height = 28, BackColor = ConsoleUi.Tint, ForeColor = ConsoleUi.Blue,
                 Alignment = TextFormatFlags.Left, Margin = new Padding(0, 3, 0, 0)
             };
             body.Controls.Add(taskProgress, 0, row);
@@ -723,8 +736,10 @@ namespace TuichePacking
             body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             body.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
             body.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
-            var rope = new FittedReadout { Text = (String.IsNullOrEmpty(spec.Rope) ? "未标绳色" : spec.Rope)
-                + " · " + item.Target + "只", Font = ConsoleUi.BoldFont, ForeColor = color, TextAlign = ContentAlignment.MiddleLeft };
+            string ropeColor = String.IsNullOrEmpty(spec.Rope) ? "未标绳色" : spec.Rope;
+            string caption = String.IsNullOrEmpty(spec.Sex) ? ropeColor : spec.Sex + "·" + ropeColor;
+            var rope = new FittedReadout { Text = caption + "·" + item.Target + "只", Font = ConsoleUi.BoldFont,
+                ForeColor = color, TextAlign = ContentAlignment.MiddleLeft };
             var detail = new FittedReadout { Text = spec.Details, ForeColor = ConsoleUi.Muted, Font = ConsoleUi.CompactFont,
                 TextAlign = ContentAlignment.MiddleLeft };
             SetCardTooltip(detail, item.Product);
@@ -895,6 +910,7 @@ namespace TuichePacking
                 if (dialog.ShowDialog(this) != DialogResult.OK || dialog.Batch == null)
                     return;
                 state.Import(dialog.Batch);
+                speech.Clear();
                 Choose(dialog.Batch.Boxes[0], null);
                 taskFilter = TaskFilter.Pending;
                 Render(true);
@@ -908,9 +924,43 @@ namespace TuichePacking
         {
             if (AutomaticMode || currentItem == null || currentBox.Completed.HasValue)
                 return;
-            status.Text = state.RecordWeight(currentBox, currentItem, operationWeight.Value, direction);
+            RecordPackingWeight(operationWeight.Value, direction);
             operationWeight.Value = 0;
             RefreshCounts();
+        }
+
+        private void RecordPackingWeight(decimal grams, int direction)
+        {
+            int before = currentItem.Actual;
+            status.Text = state.RecordWeight(currentBox, currentItem, grams, direction);
+            if (!speechSettings.Enabled)
+                return;
+            int after = currentItem.Actual;
+            bool boxFull = after == currentItem.Target && currentBox.Actual == currentBox.Target;
+            try
+            {
+                speech.Enqueue(speechSettings, speechSettings.ForMovement(before, after, currentItem.Target,
+                    currentSpec.Sex, currentSpec.Rope, currentBox.Label, boxFull), ReportSpeechError);
+            }
+            catch (Exception error) { ReportSpeechError(error.Message); }
+        }
+
+        private void ReportSpeechError(string error)
+        {
+            if (error == null)
+                return;
+            try
+            {
+                if (IsHandleCreated && !IsDisposed)
+                    BeginInvoke((Action)(() =>
+                    {
+                        if (speechWarningShown)
+                            return;
+                        speechWarningShown = true;
+                        status.Text = "语音播报失败：" + error;
+                    }));
+            }
+            catch (InvalidOperationException) { }
         }
 
         private void ClearLedger()
@@ -922,6 +972,7 @@ namespace TuichePacking
                 "清空装箱流水", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
                 return;
             state.ClearBox(box);
+            speech.Clear();
             taskFilter = TaskFilter.Pending;
             Choose(box, currentItem);
             baseline = null;
@@ -957,6 +1008,20 @@ namespace TuichePacking
             Render();
         }
 
+        private void ConfigureBusiness()
+        {
+            using (var dialog = new BusinessDialog(speechSettings, speech))
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK)
+                    return;
+                dialog.Settings.Save(SpeechSettings.PathOnDisk);
+                speech.Clear();
+                speechSettings = dialog.Settings;
+                speechWarningShown = false;
+                status.Text = "业务配置已保存。";
+            }
+        }
+
         private void Configure()
         {
             configuringCameras = true;
@@ -975,7 +1040,7 @@ namespace TuichePacking
                     if (dialog.ShowDialog(this) == DialogResult.OK)
                     {
                         ApplySettings(dialog.Settings, true);
-                        status.Text = "配置已保存。";
+                        status.Text = "系统配置已保存。";
                     }
                 }
             }
@@ -1019,7 +1084,7 @@ namespace TuichePacking
                         if (camera != null)
                             live.Start(camera);
                         else
-                            live.Stop("相机未连接，请在配置中选择 USB 相机");
+                            live.Stop("相机未连接，请在系统配置中选择 USB 相机");
                     };
                     dialog.ShowDialog(this);
                 }
@@ -1202,8 +1267,7 @@ namespace TuichePacking
             }
             try
             {
-                status.Text = state.RecordWeight(currentBox, currentItem, Math.Abs(difference.Value),
-                    Math.Sign(difference.Value));
+                RecordPackingWeight(Math.Abs(difference.Value), Math.Sign(difference.Value));
                 automaticPacking.Commit(sample.Grams.Value);
                 RefreshCounts();
             }
@@ -1247,6 +1311,7 @@ namespace TuichePacking
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
             closing = true;
+            speech.Dispose();
             cameraTimer.Dispose();
             foreach (var preview in cameraPreviews)
                 preview.Stop();

@@ -4,7 +4,7 @@ C# WinForms 上位机。操作员导入配货单后，按箱和商品规格记�
 
 ## Windows 运行与 Visual Studio 2012 开发
 
-- 双击下载包中的 TuichePacking-3.2.exe 即可打开桌面窗口。软件为 32 位程序，可在 32 位或 64 位 Windows 上运行。需 .NET Framework 4.5 或兼容的更高 4.x 版本，Windows 10/11 通常已经包含相应运行时。
+- 双击下载包中的 TuichePacking-3.3.exe 即可打开桌面窗口。软件为 32 位程序，可在 32 位或 64 位 Windows 上运行。需 .NET Framework 4.5 或兼容的更高 4.x 版本，Windows 10/11 通常已经包含相应运行时。
 - Visual Studio 2012 中打开仓库根目录的 TuichePacking.sln，选择「生成解决方案」或按 F5。项目使用传统 csproj、C# 5 和 .NET Framework 4.5。
 - Release 输出为 PackingConsole/bin/Release/TuichePacking.exe。ExcelDataReader 3.6.0 存在仓库中并嵌入 EXE，可离线编译，分发时只需 EXE。许可证在 PackingConsole/lib/ExcelDataReader-LICENSE.txt。
 
@@ -20,10 +20,16 @@ C# WinForms 上位机。操作员导入配货单后，按箱和商品规格记�
 8. 确认导入并保存成功后，本次任务替换上一批任务和流水。同一文件可再次导入并从零开始。最近一次替换前的记录保存在同目录的 `packing-winforms.xml.previous-import`。
 9. 数据保存在 %LOCALAPPDATA%\TuichePacking\packing-winforms.xml。上一版浏览器上位机的 SQLite 历史保留在原位置，本版从新的 WinForms 数据文件开始记录。
 
+## 装箱语音播报
+
+- 右上角「业务配置」可分别启用数量、规格完成、整箱完成播报，设置语音、音量、语速和完成文案，并试听。系统优先选用 Windows 中文桌面语音。
+- 放入和取出按经过的每个数量依次播报。例：由 9 只取出 3 只，依次播报 8、7、6。规格由未满变为装满时，默认播报「母蟹红绳完成」一类提示。最后一个规格达到目标时再播报「3号箱完成」一类提示。
+- 手动存放和称重自动都在装箱流水保存后触发播报。语音配置保存在工位电脑的 `business-speech.xml` 中。
+
 ## 顶尖 OS2 / PBX 电子秤
 
 1. 接好秤与 CH341 USB 转串口线。在 Windows「设备管理器 → 端口（COM 和 LPT）」查看设备对应的 COM 号。未列出 COM 时，使用随秤提供的 CH341SER 驱动并重新插拔。
-2. 在上位机右上角「配置」中选择该 COM，先用 **9600 / 8N1**、「自动识别」，保留「启用 DTR / RTS」。点击「测试通讯」后，配置页会连续显示实时重量。测试后点击「保存生效」，首页也会持续更新。可以用「自动查找串口」识别，出现多个候选时按设备管理器里的 COM 号选择。
+2. 在上位机右上角「系统配置」中选择该 COM，先用 **9600 / 8N1**、「自动识别」，保留「启用 DTR / RTS」。点击「测试通讯」后，配置页会连续显示实时重量。测试后点击「保存生效」，首页也会持续更新。可以用「自动查找串口」识别，出现多个候选时按设备管理器里的 COM 号选择。
 3. 如果 COM 可以打开但一直没有重量，从厂商附件 `最新OS2动态库--dingjian.rar` 的 `OS2_SDK_V1.017` 目录复制 `SensorDll.dll` 到 EXE 所在文件夹，选择「顶尖 SDK（32 位）」和 9600，保存后再打开配置查看实时重量。如果其他程序占用了 COM，先关闭那个程序。配置页的「复制串口诊断」可复制测试期间收到的数据和识别结果。
 
 直接串口模式支持 OS2 V1.032 协议的 CAS 主动上报、CAS 被动请求和 DigitOpBox 称重帧，也兼容逐行克数文本。串口探测只请求重量。厂商 SDK 模式通过 `SensorDll.dll` 读取 COM 秤。设备若以 USB 打印类枚举，需要另行接入对应的 USB 模式。
@@ -34,4 +40,4 @@ C# WinForms 上位机。操作员导入配货单后，按箱和商品规格记�
 
 在 Visual Studio 开发者命令提示符中，可用 C# 5 编译 `tests/ScaleProtocolSmoke.cs`、`PackingConsole/ScaleConnection.cs`、`PackingConsole/ScaleReading.cs` 和 `PackingConsole/Os2Sdk.cs` 到同一个控制台程序后运行。它验证分包、校验、符号与单位、秤故障状态、被动请求顺序和厂商 SDK 的返回值换算。
 
-主界面在实时称重左侧显示两路 USB 相机的实时小窗。点击一路画面或标题可放大，关闭弹窗后回到小窗。首次启动会查找 Windows 识别的 USB 相机，也可在「配置」中手动指定。打开配置时暂时释放首页相机，可在配置中分别点击「开始预览」测试两路设备。预览使用 Windows DirectShow 和 VMR9，设备需提供兼容的视频采集驱动。
+主界面在实时称重左侧显示两路 USB 相机的实时小窗。点击一路画面或标题可放大，关闭弹窗后回到小窗。首次启动会查找 Windows 识别的 USB 相机，也可在「系统配置」中手动指定。打开系统配置时暂时释放首页相机，可在配置中分别点击「开始预览」测试两路设备。预览使用 Windows DirectShow 和 VMR9，设备需提供兼容的视频采集驱动。

@@ -23,6 +23,7 @@
     <Optimize>true</Optimize>
   </PropertyGroup>
   <ItemGroup>
+    <Reference Include="Microsoft.CSharp" />
     <Reference Include="System" />
     <Reference Include="System.Core" />
     <Reference Include="System.Data" />
@@ -40,6 +41,8 @@
     <Compile Include="PackingState.cs" />
     <Compile Include="DispatchImport.cs" />
     <Compile Include="MainForm.cs" />
+    <Compile Include="BusinessDialog.cs" />
+    <Compile Include="PackingSpeech.cs" />
     <Compile Include="ConsoleUi.cs" />
     <Compile Include="ScaleReading.cs" />
     <Compile Include="ScaleConnection.cs" />
