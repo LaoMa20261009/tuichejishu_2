@@ -20,10 +20,11 @@ namespace TuichePacking
         private readonly ConsoleButton replay = ConsoleUi.Button("从头播放");
         private readonly ConsoleButton automatic = ConsoleUi.Button("自动定位箱子");
         private readonly Label file = ConsoleUi.Label("尚未选择视频", ConsoleUi.Muted);
-        private readonly Label boxStatus = ConsoleUi.Label("等待画面", ConsoleUi.Ink, true);
+        private readonly Label boxStatus = new FittedReadout
+            { Text = "等待画面", Font = ConsoleUi.BoldFont, ForeColor = ConsoleUi.Ink };
         private readonly Label count = ConsoleUi.Label("");
         private readonly Label status = ConsoleUi.Label("打开本地视频，或将文件拖到这里。", ConsoleUi.Muted);
-        private readonly DataGridView colors = ConsoleUi.Grid("绳色", "画面中候选");
+        private readonly DataGridView colors = ConsoleUi.Grid("绳色", "候选数");
         private readonly AnalysisPreview preview = new AnalysisPreview();
         private readonly Timer timer = new Timer { Interval = 35 };
         private Playback playing;
@@ -36,23 +37,24 @@ namespace TuichePacking
         {
             ConsoleUi.ConfigureForm(this);
             Text = "算法配置 · 视频绳色识别";
-            ClientSize = new Size(1100, 690);
-            MinimumSize = new Size(760, 500);
+            ClientSize = new Size(1340, 840);
+            MinimumSize = new Size(900, 625);
             StartPosition = FormStartPosition.CenterParent;
             ShowInTaskbar = false;
 
-            var layout = ConsoleUi.Table(1, 4);
-            layout.Padding = new Padding(14);
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 49));
+            var layout = ConsoleUi.Table(1, 5);
+            layout.Padding = new Padding(20, 12, 20, 12);
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 62));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 47));
-            var heading = ConsoleUi.Label("箱内螃蟹绳色识别", ConsoleUi.Blue, true);
-            heading.Font = ConsoleUi.TitleFont;
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+            var heading = new FittedReadout { Text = "箱内螃蟹绳色识别", Font = ConsoleUi.TitleFont };
             layout.Controls.Add(heading, 0, 0);
 
             var toolbar = ConsoleUi.Table(5, 1);
-            foreach (int width in new[] { 106, 90, 103, 130 })
+            foreach (int width in new[] { 140, 113, 140, 175 })
                 toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, width));
             toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             var buttons = new[] { open, pause, replay, automatic };
@@ -60,41 +62,42 @@ namespace TuichePacking
             {
                 buttons[i].FitText = true;
                 buttons[i].Dock = DockStyle.Fill;
-                buttons[i].Margin = new Padding(0, 4, 8, 6);
+                buttons[i].Margin = new Padding(0, 4, 16, 8);
                 toolbar.Controls.Add(buttons[i], i, 0);
             }
             ConsoleUi.Accent(open, ConsoleUi.Blue);
             pause.Enabled = replay.Enabled = automatic.Enabled = false;
-            toolbar.Controls.Add(file, 4, 0);
             layout.Controls.Add(toolbar, 0, 1);
+            layout.Controls.Add(file, 0, 2);
 
-            var workspace = ConsoleUi.Table(2, 1);
-            workspace.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            workspace.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 242));
-            workspace.Controls.Add(preview, 0, 0);
+            var workspace = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
+            var sideHost = new Panel { Dock = DockStyle.Right, Width = 335, Padding = new Padding(18, 0, 0, 0) };
             var side = ConsoleUi.Table(1, 5);
             side.BackColor = Color.White;
-            side.Margin = new Padding(9, 0, 0, 0);
-            side.Padding = new Padding(10, 7, 10, 7);
+            side.Padding = new Padding(15, 10, 15, 10);
+            side.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            side.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
             side.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
-            side.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
-            side.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+            side.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
             side.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            side.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));
-            side.Controls.Add(ConsoleUi.Label("当前画面识别结果", ConsoleUi.Blue, true), 0, 0);
+            side.RowStyles.Add(new RowStyle(SizeType.Absolute, 72));
+            side.Controls.Add(new FittedReadout { Text = "当前画面识别结果", Font = ConsoleUi.BoldFont }, 0, 0);
             side.Controls.Add(boxStatus, 0, 1);
             side.Controls.Add(count, 0, 2);
             colors.Columns[0].FillWeight = 55;
             colors.Columns[1].FillWeight = 45;
+            colors.ColumnHeadersHeight = 40;
             colors.TabStop = false;
             side.Controls.Add(colors, 0, 3);
-            var hint = ConsoleUi.Label("白框标记箱子，彩框标记绳色。\r\n可拖框指定箱内区域。", ConsoleUi.Muted);
+            var hint = ConsoleUi.Label("白框标记泡沫箱。\r\n彩框标记螃蟹和绳色。\r\n也可拖框指定箱内区域。", ConsoleUi.Muted);
             hint.AutoEllipsis = false;
             side.Controls.Add(hint, 0, 4);
-            workspace.Controls.Add(side, 1, 0);
-            layout.Controls.Add(workspace, 0, 2);
+            sideHost.Controls.Add(side);
+            workspace.Controls.Add(preview);
+            workspace.Controls.Add(sideHost);
+            layout.Controls.Add(workspace, 0, 3);
             status.AutoEllipsis = true;
-            layout.Controls.Add(status, 0, 3);
+            layout.Controls.Add(status, 0, 4);
             Controls.Add(layout);
 
             open.Click += delegate
@@ -180,7 +183,8 @@ namespace TuichePacking
                         var selection = session.Selection;
                         var analysis = CrabVideoAnalysis.Inspect(frame, selection);
                         Interlocked.Exchange(ref session.Pending, new Snapshot(frame, analysis, position, selection));
-                        earliestTime = timestamp + TimeSpan.TicksPerMillisecond * 100;
+                        long interval = TimeSpan.TicksPerMillisecond * 100;
+                        earliestTime = Math.Max(timestamp + interval, firstTime + session.ElapsedTicks - interval);
                     }
                     if (first && !session.Stopped)
                         session.Error = "视频中没有可读取的画面。";
@@ -253,7 +257,8 @@ namespace TuichePacking
         {
             boxStatus.Text = result == null ? "等待画面"
                 : selectedBox.HasValue ? "使用手动框选区域"
-                : result.Box.IsEmpty ? "未定位到白色泡沫箱" : "已定位白色泡沫箱";
+                : result.Box.IsEmpty ? "未定位到白色泡沫箱"
+                : result.Outlines.Count > 1 ? "已定位泡沫箱 " + result.Outlines.Count + " 个" : "已定位白色泡沫箱";
             count.Text = result == null || result.Box.IsEmpty ? "" : "螃蟹候选  " + result.Crabs.Count;
             var groups = result == null ? null : result.Crabs.GroupBy(crab => crab.Color)
                 .OrderBy(group => group.Key == RopeColor.Unknown ? Int32.MaxValue : (int)group.Key).ToArray();
@@ -411,12 +416,26 @@ namespace TuichePacking
             e.Graphics.DrawImage(image, destination);
             if (result != null && !result.Box.IsEmpty)
             {
-                var box = Map(result.Box, destination);
-                DrawBox(e.Graphics, box, Color.White, null);
+                if (result.Outlines.Count == 0)
+                    DrawBox(e.Graphics, Map(result.Box, destination), Color.White, null);
+                else
+                    foreach (var outline in result.Outlines)
+                    {
+                        var points = outline.Select(p => new Point(
+                            destination.Left + p.X * destination.Width / image.Width,
+                            destination.Top + p.Y * destination.Height / image.Height)).ToArray();
+                        using (var shadow = new Pen(ConsoleUi.Ink, 4))
+                        using (var border = new Pen(Color.White, 2))
+                        {
+                            e.Graphics.DrawPolygon(shadow, points);
+                            e.Graphics.DrawPolygon(border, points);
+                        }
+                    }
                 foreach (var crab in result.Crabs)
                 {
                     var color = CrabVideoAnalysis.Swatch(crab.Color);
-                    DrawBox(e.Graphics, Map(crab.Bounds, destination), color, CrabVideoAnalysis.Name(crab.Color));
+                    DrawBox(e.Graphics, Map(crab.Bounds, destination), color,
+                        crab.Color == RopeColor.Unknown ? null : CrabVideoAnalysis.Name(crab.Color));
                     if (!crab.Rope.IsEmpty)
                         DrawBox(e.Graphics, Map(crab.Rope, destination), color, null);
                 }

@@ -17,6 +17,7 @@ namespace TuichePacking
     internal sealed class BoxAnalysis
     {
         internal Rectangle Box;
+        internal readonly List<Point[]> Outlines = new List<Point[]>();
         internal readonly List<CrabCandidate> Crabs = new List<CrabCandidate>();
     }
 
@@ -43,6 +44,10 @@ namespace TuichePacking
             var light = new byte[width * height];
             var white = new byte[light.Length];
             var hue = new byte[light.Length];
+            var rim = new byte[light.Length];
+            var strongRim = new byte[light.Length];
+            var warm = new byte[light.Length];
+            var cool = new byte[light.Length];
             for (int y = 0; y < height; y++)
             for (int x = 0; x < width; x++)
             {
@@ -53,6 +58,14 @@ namespace TuichePacking
                 int high = Math.Max(red, Math.Max(green, blue)), low = Math.Min(red, Math.Min(green, blue));
                 if (low >= 163 && high - low <= 40)
                     white[index] = 1;
+                if (low >= 137 && high - low <= 42 && red - blue <= 7)
+                    rim[index] = 1;
+                if (low >= 152 && high - low <= 35 && red - blue <= 10)
+                    strongRim[index] = 1;
+                if (red >= 48 && red - blue >= 8 && green > blue && high - low <= 82)
+                    warm[index] = 1;
+                if (red <= blue + 15 && red + blue <= 2 * green + 15)
+                    cool[index] = 1;
                 hue[index] = (byte)Classify(red, green, blue, high, low);
             }
 
@@ -61,6 +74,21 @@ namespace TuichePacking
                     selectedBox.Value.Y * height, selectedBox.Value.Width * width, selectedBox.Value.Height * height)))
                 : FindBox(white, width, height);
             var result = new BoxAnalysis { Box = ScaleBounds(box, width, height, frame) };
+            if (box.IsEmpty)
+            {
+                var texture = Texture(light, width, height);
+                var openings = FoamRimDetector.Find(rim, strongRim, warm, cool, texture, light, width, height);
+                foreach (var opening in openings)
+                {
+                    var candidates = CrabPileDetector.Find(opening, frame, warm, texture, rim, light, width, height);
+                    if (result.Box.IsEmpty)
+                        result.Box = ScaleBounds(opening.Bounds, width, height, frame);
+                    result.Outlines.Add(opening.Outline.Select(p =>
+                        new Point(p.X * frame.Width / width, p.Y * frame.Height / height)).ToArray());
+                    result.Crabs.AddRange(candidates);
+                }
+                return result;
+            }
             if (box.Width < 20 || box.Height < 20)
                 return result;
 
@@ -102,7 +130,28 @@ namespace TuichePacking
                     });
                 }
             }
+            if (result.Crabs.Count == 0)
+            {
+                var outline = new[] { interior.Location, new Point(interior.Right - 1, interior.Top),
+                    new Point(interior.Right - 1, interior.Bottom - 1), new Point(interior.Left, interior.Bottom - 1) };
+                result.Crabs.AddRange(CrabPileDetector.Find(new FoamOpening(outline), frame,
+                    warm, Texture(light, width, height), rim, light, width, height));
+            }
             return result;
+        }
+
+        private static byte[] Texture(byte[] light, int width, int height)
+        {
+            var texture = new byte[light.Length];
+            for (int y = 2; y < height - 2; y++)
+            for (int x = 2; x < width - 2; x++)
+            {
+                int i = y * width + x;
+                if (Math.Abs(light[i - 2] - light[i + 2]) >= 25
+                    || Math.Abs(light[i - width * 2] - light[i + width * 2]) >= 25)
+                    texture[i] = 1;
+            }
+            return texture;
         }
 
         private static Rectangle FindBox(byte[] white, int width, int height)
@@ -129,7 +178,7 @@ namespace TuichePacking
                 double left = Coverage(white, width, new Rectangle(rect.Left, rect.Top, band, rect.Height), false);
                 double right = Coverage(white, width, new Rectangle(rect.Right - band, rect.Top, band, rect.Height), false);
                 int edges = (top >= 0.46 ? 1 : 0) + (bottom >= 0.46 ? 1 : 0) + (left >= 0.46 ? 1 : 0) + (right >= 0.46 ? 1 : 0);
-                if (edges < 3)
+                if (edges < 4)
                     continue;
                 double score = area * (top + bottom + left + right);
                 if (rect.Width >= width - 2 || rect.Height >= height - 2)
@@ -259,7 +308,7 @@ namespace TuichePacking
                 bounds.Right * frame.Width / width, bounds.Bottom * frame.Height / height);
         }
 
-        private static RopeColor Classify(int red, int green, int blue, int high, int low)
+        internal static RopeColor Classify(int red, int green, int blue, int high, int low)
         {
             int chroma = high - low;
             if (high < 65 || chroma < 31 || chroma * 100 < high * 43)
@@ -278,14 +327,14 @@ namespace TuichePacking
             return RopeColor.Pink;
         }
 
-        private sealed class Component
+        internal sealed class Component
         {
             internal int Id, Count;
             internal byte Value;
             internal Rectangle Bounds;
         }
 
-        private sealed class Components
+        internal sealed class Components
         {
             internal readonly int[] Labels;
             private readonly byte[] map;
@@ -300,7 +349,7 @@ namespace TuichePacking
                 queue = new int[map.Length];
             }
 
-            internal IEnumerable<Component> Find(Rectangle region)
+            internal IEnumerable<Component> Find(Rectangle region, bool diagonal = false, int step = 1)
             {
                 int id = 0;
                 for (int y = region.Top; y < region.Bottom; y++)
@@ -323,6 +372,33 @@ namespace TuichePacking
                         if (px < region.Right - 1) Add(position + 1, value, id, ref end);
                         if (py > region.Top) Add(position - width, value, id, ref end);
                         if (py < region.Bottom - 1) Add(position + width, value, id, ref end);
+                        if (diagonal && py > region.Top)
+                        {
+                            if (px > region.Left) Add(position - width - 1, value, id, ref end);
+                            if (px < region.Right - 1) Add(position - width + 1, value, id, ref end);
+                        }
+                        if (diagonal && py < region.Bottom - 1)
+                        {
+                            if (px > region.Left) Add(position + width - 1, value, id, ref end);
+                            if (px < region.Right - 1) Add(position + width + 1, value, id, ref end);
+                        }
+                        if (step == 2)
+                        {
+                            if (px >= region.Left + 2) Add(position - 2, value, id, ref end);
+                            if (px < region.Right - 2) Add(position + 2, value, id, ref end);
+                            if (py >= region.Top + 2) Add(position - width * 2, value, id, ref end);
+                            if (py < region.Bottom - 2) Add(position + width * 2, value, id, ref end);
+                            if (diagonal && py >= region.Top + 2)
+                            {
+                                if (px >= region.Left + 2) Add(position - width * 2 - 2, value, id, ref end);
+                                if (px < region.Right - 2) Add(position - width * 2 + 2, value, id, ref end);
+                            }
+                            if (diagonal && py < region.Bottom - 2)
+                            {
+                                if (px >= region.Left + 2) Add(position + width * 2 - 2, value, id, ref end);
+                                if (px < region.Right - 2) Add(position + width * 2 + 2, value, id, ref end);
+                            }
+                        }
                     }
                     yield return new Component { Id = id, Count = end, Value = value,
                         Bounds = Rectangle.FromLTRB(left, top, right + 1, bottom + 1) };

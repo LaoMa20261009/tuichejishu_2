@@ -39,7 +39,41 @@ internal static class CrabVideoAnalysisSmoke
             var selected = new RectangleF(42f / 480, 42f / 320, 376f / 480, 230f / 320);
             ExpectColors(CrabVideoAnalysis.Inspect(frame, selected), RopeColor.Red, RopeColor.Green, RopeColor.White, RopeColor.Unknown);
         }
-        Console.WriteLine("Box, multiple crabs, repeated colors, white rope, unknown color, manual region and changing color passed.");
+        VerifyObliquePile();
+        Console.WriteLine("Box, oblique rim, crowded crabs, repeated colors, white rope, unknown color, manual region and changing color passed.");
+    }
+
+    private static void VerifyObliquePile()
+    {
+        using (var image = new Bitmap(400, 440, PixelFormat.Format32bppRgb))
+        using (var drawing = Graphics.FromImage(image))
+        using (var wall = new SolidBrush(Color.FromArgb(204, 212, 222)))
+        using (var inside = new SolidBrush(Color.FromArgb(128, 137, 145)))
+        using (var shell = new SolidBrush(Color.FromArgb(104, 85, 64)))
+        using (var stripes = new Pen(Color.FromArgb(186, 165, 128), 2))
+        {
+            drawing.Clear(Color.FromArgb(41, 134, 89));
+            drawing.TranslateTransform(215, 228);
+            drawing.RotateTransform(29);
+            drawing.FillRectangle(wall, -138, -90, 315, 180);
+            drawing.FillRectangle(inside, -128, -80, 295, 160);
+            for (int i = 0; i < 5; i++)
+            {
+                int x = -104 + i * 37, y = -25 + i % 2 * 25;
+                drawing.FillEllipse(shell, x, y, 62, 55);
+                for (int offset = 8; offset < 52; offset += 5)
+                    drawing.DrawLine(stripes, x + offset, y + 14, x + offset + 5, y + 45);
+            }
+            drawing.DrawLine(Pens.Crimson, -93, -8, -66, 21);
+            drawing.DrawLine(Pens.Crimson, 14, 14, 51, 38);
+            var result = CrabVideoAnalysis.Inspect(ToFrame(image), null);
+            Check(result.Outlines.Count == 1 && result.Outlines[0].Any(point => point.X > 355),
+                "Find a slanted foam rim that runs past the frame edge");
+            Check(result.Crabs.Count >= 2, "A connected pile yields more than one shell candidate");
+            Check(result.Crabs.All(crab => result.Box.Contains(new Point(
+                crab.Bounds.X + crab.Bounds.Width / 2, crab.Bounds.Y + crab.Bounds.Height / 2))),
+                "Keep the proposed crabs inside the opening");
+        }
     }
 
     private static Bitmap MakeScene(bool foamVisible, bool blueRope, bool unknownRope)
