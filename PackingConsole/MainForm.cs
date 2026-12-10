@@ -84,7 +84,7 @@ namespace TuichePacking
         internal MainForm(PackingState state)
         {
             this.state = state;
-            Text = "螃蟹装箱计数系统 3.5";
+            Text = "螃蟹装箱计数系统 3.6";
             SuspendLayout();
             ConsoleUi.ConfigureForm(this);
             StartPosition = FormStartPosition.CenterScreen;
@@ -145,14 +145,14 @@ namespace TuichePacking
 
         private Control BuildHeader()
         {
-            var header = ConsoleUi.Table(7, 1);
+            var header = ConsoleUi.Table(8, 1);
             header.Margin = new Padding(0, 0, 0, 8);
             header.BackColor = Color.White;
-            foreach (var width in new[] { 278, 146, 146, 146 })
+            foreach (var width in new[] { 256, 146, 146, 146 })
                 header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, width));
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 106));
-            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 116));
+            foreach (var width in new[] { 92, 92, 100 })
+                header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, width));
             var brand = ConsoleUi.Table(2, 2);
             brand.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 53));
             brand.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -181,18 +181,38 @@ namespace TuichePacking
             header.Controls.Add(cameraTwo, 3, 0);
             var business = ConsoleUi.Button("业务配置");
             business.AccessibleName = "业务配置";
-            business.Width = 101;
+            business.Width = 87;
             business.Anchor = AnchorStyles.Right;
             business.Margin = new Padding(0, 0, 0, 0);
             business.Click += delegate { Guard(ConfigureBusiness); };
             header.Controls.Add(business, 5, 0);
+            var algorithm = ConsoleUi.Button("算法配置");
+            algorithm.Width = 87;
+            algorithm.Anchor = AnchorStyles.Right;
+            algorithm.Margin = Padding.Empty;
+            VideoAnalysisDialog analysis = null;
+            algorithm.Click += delegate
+            {
+                if (analysis == null || analysis.IsDisposed)
+                {
+                    analysis = new VideoAnalysisDialog();
+                    analysis.Show(this);
+                }
+                else
+                {
+                    if (analysis.WindowState == FormWindowState.Minimized)
+                        analysis.WindowState = FormWindowState.Normal;
+                    analysis.Activate();
+                }
+            };
+            header.Controls.Add(algorithm, 6, 0);
             var hardware = ConsoleUi.Button("系统配置");
             hardware.AccessibleName = "系统配置";
-            hardware.Width = 101;
+            hardware.Width = 87;
             hardware.Anchor = AnchorStyles.Right;
             hardware.Margin = new Padding(0, 0, 10, 0);
             hardware.Click += delegate { Guard(Configure); };
-            header.Controls.Add(hardware, 6, 0);
+            header.Controls.Add(hardware, 7, 0);
             return header;
         }
 

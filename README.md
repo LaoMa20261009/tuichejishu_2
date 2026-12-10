@@ -4,9 +4,17 @@ C# WinForms 上位机。操作员导入配货单后，按箱和商品规格记�
 
 ## Windows 运行与 Visual Studio 2012 开发
 
-- 双击下载包中的 TuichePacking-3.5.exe 即可打开桌面窗口。软件为 32 位程序，可在 32 位或 64 位 Windows 上运行。需 .NET Framework 4.5 或兼容的更高 4.x 版本，Windows 10/11 通常已经包含相应运行时。
+- 双击下载包中的 TuichePacking-3.6.exe 即可打开桌面窗口。软件为 32 位程序，可在 32 位或 64 位 Windows 上运行。需 .NET Framework 4.5 或兼容的更高 4.x 版本，Windows 10/11 通常已经包含相应运行时。
 - Visual Studio 2012 中打开仓库根目录的 TuichePacking.sln，选择「生成解决方案」或按 F5。项目使用传统 csproj、C# 5 和 .NET Framework 4.5。
 - Release 输出为 PackingConsole/bin/Release/TuichePacking.exe。ExcelDataReader 3.6.0 存在仓库中并嵌入 EXE，可离线编译，分发时只需 EXE。许可证在 PackingConsole/lib/ExcelDataReader-LICENSE.txt。
+
+## 视频绳色识别
+
+在首页「业务配置」旁点击「算法配置」。选择或拖入本地视频后，软件边播放边识别。白框标记泡沫箱，彩色框标记箱内的螃蟹和绳色候选，右侧按当前画面汇总颜色。同色有多只候选时合并显示数量。识别结果仅显示在此窗口。
+
+推荐从上方拍摄，尽量拍全白色箱沿并让绑绳露出。箱沿被遮住时，可在画面上拖框指定箱内区域，点击「自动定位箱子」可恢复自动识别。遮挡或反光会影响候选数量和颜色，无法判断的候选显示为「未确认」。
+
+视频在本机解码，推荐 H.264 MP4。其他编码能否打开取决于 Windows 媒体组件。可将 `tests/CrabVideoAnalysisSmoke.cs` 与 `PackingConsole/CrabVideoAnalysis.cs`、`PackingConsole/LocalVideoReader.cs` 一起编译为控制台程序并引用 System.Drawing，验证白箱、多只、同色和颜色变化。
 
 ## 配货单与装箱
 

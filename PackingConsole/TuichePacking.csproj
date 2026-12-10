@@ -42,6 +42,9 @@
     <Compile Include="DispatchImport.cs" />
     <Compile Include="MainForm.cs" />
     <Compile Include="BusinessDialog.cs" />
+    <Compile Include="VideoAnalysisDialog.cs" />
+    <Compile Include="LocalVideoReader.cs" />
+    <Compile Include="CrabVideoAnalysis.cs" />
     <Compile Include="PackingSpeech.cs" />
     <Compile Include="MandarinSpeech.cs" />
     <Compile Include="ConsoleUi.cs" />

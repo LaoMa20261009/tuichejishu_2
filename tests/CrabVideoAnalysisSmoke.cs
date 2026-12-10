@@ -1,0 +1,133 @@
+using System;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using TuichePacking;
+
+internal static class CrabVideoAnalysisSmoke
+{
+    private static readonly Rectangle Foam = new Rectangle(25, 22, 410, 270);
+
+    private static void Main(string[] args)
+    {
+        if (args.Length == 1 && File.Exists(args[0]))
+        {
+            VerifyDecodedVideo(args[0]);
+            return;
+        }
+
+        using (var image = MakeScene(true, false, false))
+        {
+            var frame = ToFrame(image);
+            var result = CrabVideoAnalysis.Inspect(frame, null);
+            Check(result.Box == Foam, "Locate the foam box and ignore a solid white label outside it");
+            ExpectColors(result, RopeColor.Red, RopeColor.Green, RopeColor.White, RopeColor.Red);
+            Check(result.Crabs.All(crab => result.Box.Contains(crab.Rope)), "Keep color evidence within the box");
+            if (args.Length == 1) image.Save(Path.Combine(args[0], "scene-0.png"), ImageFormat.Png);
+        }
+        using (var image = MakeScene(true, true, false))
+        {
+            ExpectColors(CrabVideoAnalysis.Inspect(ToFrame(image), null), RopeColor.Blue, RopeColor.Green, RopeColor.White, RopeColor.Red);
+            if (args.Length == 1) image.Save(Path.Combine(args[0], "scene-1.png"), ImageFormat.Png);
+        }
+        using (var image = MakeScene(false, false, true))
+        {
+            var frame = ToFrame(image);
+            Check(CrabVideoAnalysis.Inspect(frame, null).Box.IsEmpty, "No box with a plain white background");
+            var selected = new RectangleF(42f / 480, 42f / 320, 376f / 480, 230f / 320);
+            ExpectColors(CrabVideoAnalysis.Inspect(frame, selected), RopeColor.Red, RopeColor.Green, RopeColor.White, RopeColor.Unknown);
+        }
+        Console.WriteLine("Box, multiple crabs, repeated colors, white rope, unknown color, manual region and changing color passed.");
+    }
+
+    private static Bitmap MakeScene(bool foamVisible, bool blueRope, bool unknownRope)
+    {
+        var image = new Bitmap(480, 320, PixelFormat.Format32bppRgb);
+        using (var drawing = Graphics.FromImage(image))
+        {
+            drawing.Clear(foamVisible ? Color.FromArgb(79, 87, 100) : Color.FromArgb(224, 227, 228));
+            if (foamVisible)
+            {
+                using (var foam = new SolidBrush(Color.FromArgb(240, 242, 244)))
+                using (var inside = new SolidBrush(Color.FromArgb(197, 203, 205)))
+                {
+                    drawing.FillRectangle(foam, 443, 24, 31, 180);
+                    drawing.FillRectangle(foam, Foam);
+                    drawing.FillRectangle(inside, 43, 40, 374, 234);
+                }
+                drawing.FillRectangle(Brushes.Purple, 449, 52, 14, 85);
+            }
+            DrawCrab(drawing, 106, 106, blueRope ? Color.RoyalBlue : Color.Crimson);
+            DrawCrab(drawing, 268, 106, Color.LawnGreen);
+            DrawCrab(drawing, 137, 215, Color.White);
+            DrawCrab(drawing, 330, 215, unknownRope ? Color.Empty : Color.Red);
+        }
+        return image;
+    }
+
+    private static void DrawCrab(Graphics drawing, int x, int y, Color rope)
+    {
+        using (var shell = new SolidBrush(Color.FromArgb(85, 81, 61)))
+        using (var carapace = new SolidBrush(Color.FromArgb(113, 102, 73)))
+        using (var cord = new Pen(rope, 4))
+        {
+            drawing.FillEllipse(shell, x - 38, y - 23, 77, 46);
+            drawing.FillEllipse(carapace, x - 27, y - 21, 55, 42);
+            drawing.FillEllipse(shell, x - 40, y - 26, 20, 14);
+            drawing.FillEllipse(shell, x + 21, y - 26, 20, 14);
+            if (!rope.IsEmpty)
+                drawing.DrawLine(cord, x - 19, y + 14, x + 16, y - 13);
+        }
+    }
+
+    private static VideoFrame ToFrame(Bitmap bitmap)
+    {
+        var data = bitmap.LockBits(new Rectangle(Point.Empty, bitmap.Size), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+        try
+        {
+            var pixels = new byte[bitmap.Width * bitmap.Height * 4];
+            for (int y = 0; y < bitmap.Height; y++)
+                Marshal.Copy(IntPtr.Add(data.Scan0, y * data.Stride), pixels, y * bitmap.Width * 4, bitmap.Width * 4);
+            return new VideoFrame(bitmap.Width, bitmap.Height, pixels);
+        }
+        finally { bitmap.UnlockBits(data); }
+    }
+
+    private static void VerifyDecodedVideo(string path)
+    {
+        bool red = false, blue = false;
+        using (var video = new LocalVideoReader(path))
+        {
+            long time;
+            VideoFrame frame;
+            while (video.Read(Int64.MinValue, out time, out frame))
+            {
+                var analysis = CrabVideoAnalysis.Inspect(frame, null);
+                Check(!analysis.Box.IsEmpty, "Locate a foam box in the decoded video");
+                var colors = analysis.Crabs.Select(crab => crab.Color).ToArray();
+                if (colors.Count(color => color == RopeColor.Red) == 2)
+                {
+                    var upperLeft = analysis.Crabs.Single(crab => crab.Color == RopeColor.Red && crab.Bounds.Left < frame.Width / 2);
+                    Check(upperLeft.Bounds.Top < frame.Height / 2, "Keep RGB scan lines upright");
+                    red = true;
+                }
+                blue |= colors.Contains(RopeColor.Blue);
+            }
+        }
+        Check(red && blue, "Decode and detect the color change across a real MP4 stream");
+        Console.WriteLine("Native video playback and changing rope colors passed.");
+    }
+
+    private static void ExpectColors(BoxAnalysis result, params RopeColor[] expected)
+    {
+        var actual = result.Crabs.Select(crab => crab.Color).OrderBy(color => color).ToArray();
+        Check(actual.SequenceEqual(expected.OrderBy(color => color)), "Frame colors: " + String.Join(", ", actual));
+    }
+
+    private static void Check(bool condition, string message)
+    {
+        if (!condition) throw new InvalidOperationException(message);
+    }
+}
