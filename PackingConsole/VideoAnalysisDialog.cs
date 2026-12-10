@@ -329,10 +329,14 @@ namespace TuichePacking
 
         private void ShowResults(BoxAnalysis result)
         {
-            boxStatus.Text = result == null ? "等待画面"
-                : selectedBox.HasValue ? "使用手动框选区域"
-                : result.Box.IsEmpty ? "未定位到白色泡沫箱"
-                : result.Outlines.Count > 1 ? "已定位泡沫箱 " + result.Outlines.Count + " 个" : "已定位白色泡沫箱";
+            if (result == null)
+                boxStatus.Text = "等待画面";
+            else if (selectedBox.HasValue)
+                boxStatus.Text = "使用手动框选区域";
+            else if (result.Box.IsEmpty)
+                boxStatus.Text = result.Crabs.Count > 0 ? "已识别螃蟹 " + result.Crabs.Count + " 只" : "未定位到白色泡沫箱";
+            else
+                boxStatus.Text = result.Outlines.Count > 1 ? "已定位泡沫箱 " + result.Outlines.Count + " 个" : "已定位白色泡沫箱";
             string key = result == null ? "" : String.Join(",", result.Crabs.Select(crab => crab.Color));
             if (lastColors == key)
                 return;

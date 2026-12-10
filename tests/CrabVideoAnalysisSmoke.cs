@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
@@ -43,8 +44,10 @@ internal static class CrabVideoAnalysisSmoke
             ExpectColors(CrabVideoAnalysis.Inspect(frame, selected), RopeColor.Red, RopeColor.Green, RopeColor.White, RopeColor.Unknown);
         }
         VerifyStillFile();
+        VerifyCloseupRope(args.Length == 1 ? args[0] : null);
+        VerifyTwoLargeCrabs();
         VerifyObliquePile();
-        Console.WriteLine("Still image, box, oblique rim, crowded crabs, repeated colors, white rope, unknown color, manual region and changing color passed.");
+        Console.WriteLine("Still image, single crab, white-gray braid, separate crabs, box, oblique rim and changing colors passed.");
     }
 
     private static void VerifyStillFile()
@@ -93,6 +96,81 @@ internal static class CrabVideoAnalysisSmoke
             Check(result.Crabs.All(crab => result.Box.Contains(new Point(
                 crab.Bounds.X + crab.Bounds.Width / 2, crab.Bounds.Y + crab.Bounds.Height / 2))),
                 "Keep the proposed crabs inside the opening");
+        }
+    }
+
+    private static void VerifyCloseupRope(string outputFolder)
+    {
+        using (var image = new Bitmap(550, 578, PixelFormat.Format32bppRgb))
+        using (var drawing = Graphics.FromImage(image))
+        using (var shell = new LinearGradientBrush(new Rectangle(0, 30, 550, 450),
+            Color.FromArgb(194, 180, 130), Color.FromArgb(70, 64, 43), 90))
+        using (var limb = new SolidBrush(Color.FromArgb(121, 102, 69)))
+        using (var baseFiber = new Pen(Color.FromArgb(33, 33, 35), 43))
+        using (var paleFiber = new Pen(Color.FromArgb(209, 209, 211), 12))
+        using (var grayFiber = new Pen(Color.FromArgb(135, 135, 138), 12))
+        {
+            drawing.SmoothingMode = SmoothingMode.AntiAlias;
+            drawing.Clear(Color.FromArgb(114, 160, 142));
+            drawing.FillPolygon(Brushes.SteelBlue, new[] { new Point(130, 0), new Point(550, 0),
+                new Point(550, 110), new Point(160, 64) });
+            drawing.FillEllipse(limb, -15, 120, 255, 276);
+            drawing.FillEllipse(limb, -11, 307, 255, 218);
+            drawing.FillEllipse(limb, 311, 314, 257, 225);
+            drawing.FillEllipse(shell, 23, 36, 497, 452);
+            drawing.FillEllipse(Brushes.Beige, 292, 123, 37, 16);
+            drawing.DrawLine(baseFiber, 10, 203, 540, 205);
+            drawing.DrawLine(baseFiber, 250, 36, 285, 495);
+            for (int x = 18; x <= 524; x += 34)
+            {
+                drawing.DrawLine(paleFiber, x, 192, x + 15, 200);
+                drawing.DrawLine(grayFiber, x + 14, 215, x + 29, 209);
+            }
+            for (int y = 41; y <= 491; y += 29)
+            {
+                int x = 250 + (y - 36) * 35 / 459;
+                drawing.DrawLine(paleFiber, x - 12, y, x - 3, y + 15);
+                drawing.DrawLine(grayFiber, x + 11, y + 12, x + 3, y + 26);
+            }
+            if (outputFolder != null)
+                image.Save(Path.Combine(outputFolder, "closeup.png"), ImageFormat.Png);
+            var result = CrabVideoAnalysis.InspectImage(ToFrame(image), null);
+            Check(result.Box.IsEmpty && result.Outlines.Count == 0, "Braided close-up must not be marked as a foam box");
+            ExpectColors(result, RopeColor.WhiteGray);
+            Check(result.Crabs[0].Bounds.Width >= image.Width * .7 && !result.Crabs[0].Rope.IsEmpty,
+                "Mark one large carapace and the visible rope");
+
+            // Reduce the photo and rotate the tie so it does not sit on a pixel axis.
+            using (var angled = new Bitmap(485, 505))
+            using (var angledDrawing = Graphics.FromImage(angled))
+            {
+                angledDrawing.Clear(Color.FromArgb(114, 160, 142));
+                angledDrawing.TranslateTransform(242, 252);
+                angledDrawing.RotateTransform(12);
+                angledDrawing.DrawImage(image, -222, -235, 445, 470);
+                var tilted = CrabVideoAnalysis.InspectImage(ToFrame(angled), null);
+                Check(tilted.Box.IsEmpty && tilted.Outlines.Count == 0, "Slanted braid remains separate from foam");
+                ExpectColors(tilted, RopeColor.WhiteGray);
+            }
+        }
+    }
+
+    private static void VerifyTwoLargeCrabs()
+    {
+        using (var image = new Bitmap(480, 400, PixelFormat.Format32bppRgb))
+        using (var drawing = Graphics.FromImage(image))
+        using (var shell = new SolidBrush(Color.FromArgb(137, 115, 76)))
+        using (var red = new Pen(Color.Crimson, 12))
+        using (var blue = new Pen(Color.RoyalBlue, 12))
+        {
+            drawing.Clear(Color.White);
+            drawing.FillEllipse(shell, 10, 49, 197, 300);
+            drawing.FillEllipse(shell, 264, 53, 201, 300);
+            drawing.DrawLine(red, 109, 80, 101, 325);
+            drawing.DrawLine(blue, 354, 86, 368, 331);
+            var result = CrabVideoAnalysis.InspectImage(ToFrame(image), null);
+            Check(result.Box.IsEmpty, "White background is not a foam box");
+            ExpectColors(result, RopeColor.Red, RopeColor.Blue);
         }
     }
 

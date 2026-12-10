@@ -5,7 +5,7 @@ using System.Linq;
 
 namespace TuichePacking
 {
-    internal enum RopeColor { Unknown, Red, Orange, Yellow, Green, Cyan, Blue, Purple, Pink, White, Black }
+    internal enum RopeColor { Unknown, Red, Orange, Yellow, Green, Cyan, Blue, Purple, Pink, White, Black, WhiteGray }
 
     internal sealed class CrabCandidate
     {
@@ -24,12 +24,12 @@ namespace TuichePacking
     internal static class CrabVideoAnalysis
     {
         private static readonly string[] Names = {
-            "未确认", "红色", "橙色", "黄色", "绿色", "青色", "蓝色", "紫色", "粉色", "白色", "黑色"
+            "未确认", "红色", "橙色", "黄色", "绿色", "青色", "蓝色", "紫色", "粉色", "白色", "黑色", "白灰色"
         };
 
         private static readonly Color[] Palette = {
             Color.LightGray, Color.Tomato, Color.DarkOrange, Color.Gold, Color.LimeGreen, Color.Turquoise,
-            Color.DeepSkyBlue, Color.MediumOrchid, Color.HotPink, Color.White, Color.DimGray
+            Color.DeepSkyBlue, Color.MediumOrchid, Color.HotPink, Color.White, Color.DimGray, Color.Gainsboro
         };
 
         internal static string Name(RopeColor color) { return Names[(int)color]; }
@@ -58,6 +58,7 @@ namespace TuichePacking
             var strongRim = new byte[light.Length];
             var warm = new byte[light.Length];
             var cool = new byte[light.Length];
+            var neutral = allowUnboxed && !selectedBox.HasValue ? new byte[light.Length] : null;
             for (int y = 0; y < height; y++)
             for (int x = 0; x < width; x++)
             {
@@ -76,7 +77,22 @@ namespace TuichePacking
                     warm[index] = 1;
                 if (red <= blue + 15 && red + blue <= 2 * green + 15)
                     cool[index] = 1;
+                if (neutral != null && high - low <= 24)
+                    neutral[index] = 1;
                 hue[index] = (byte)Classify(red, green, blue, high, low);
+            }
+
+            if (neutral != null)
+            {
+                var closeup = CloseupCrabDetector.Find(warm, neutral, light, hue, width, height);
+                if (closeup != null)
+                {
+                    closeup.Bounds = ScaleBounds(closeup.Bounds, width, height, frame);
+                    closeup.Rope = ScaleBounds(closeup.Rope, width, height, frame);
+                    var single = new BoxAnalysis();
+                    single.Crabs.Add(closeup);
+                    return single;
+                }
             }
 
             Rectangle box = selectedBox.HasValue

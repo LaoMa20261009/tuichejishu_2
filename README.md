@@ -4,7 +4,7 @@ C# WinForms 上位机。操作员导入配货单后，按箱和商品规格记�
 
 ## Windows 运行与 Visual Studio 2012 开发
 
-- 双击下载包中的 TuichePacking-3.8.exe 即可打开桌面窗口。软件为 32 位程序，可在 32 位或 64 位 Windows 上运行。需 .NET Framework 4.5 或兼容的更高 4.x 版本，Windows 10/11 通常已经包含相应运行时。
+- 双击下载包中的 TuichePacking-3.9.exe 即可打开桌面窗口。软件为 32 位程序，可在 32 位或 64 位 Windows 上运行。需 .NET Framework 4.5 或兼容的更高 4.x 版本，Windows 10/11 通常已经包含相应运行时。
 - Visual Studio 2012 中打开仓库根目录的 TuichePacking.sln，选择「生成解决方案」或按 F5。项目使用传统 csproj、C# 5 和 .NET Framework 4.5。
 - Release 输出为 PackingConsole/bin/Release/TuichePacking.exe。ExcelDataReader 3.6.0 存在仓库中并嵌入 EXE，可离线编译，分发时只需 EXE。许可证在 PackingConsole/lib/ExcelDataReader-LICENSE.txt。
 
@@ -14,7 +14,9 @@ C# WinForms 上位机。操作员导入配货单后，按箱和商品规格记�
 
 推荐从上方拍摄，尽量拍全白色箱沿并让绑绳露出。可在画面上拖框指定识别区域，按 Esc 恢复全图识别。绳色无法判断时显示为「未确认」。叠放、模糊或遮挡会影响标记结果。
 
-文件在本机解码。图片支持 JPG、PNG、BMP、GIF 和 TIFF，视频推荐 H.264 MP4。其他视频编码能否打开取决于 Windows 媒体组件。可将 `tests/CrabVideoAnalysisSmoke.cs` 与 `PackingConsole` 下的 `CrabVideoAnalysis.cs`、`FoamRimDetector.cs`、`CrabPileDetector.cs`、`LocalVideoReader.cs`、`StillFrameReader.cs` 一起编译为控制台程序并引用 System.Drawing，验证图片识别、斜拍箱沿、叠放螃蟹、同色和颜色变化。
+单只螃蟹的近拍照片会先检查占据画面主体的蟹壳和跨过蟹壳的绑绳。检测到同一条绳上交织的白色与深灰色纤维时，绳色显示为「白灰色」。
+
+文件在本机解码。图片支持 JPG、PNG、BMP、GIF 和 TIFF，视频推荐 H.264 MP4。其他视频编码能否打开取决于 Windows 媒体组件。可将 `tests/CrabVideoAnalysisSmoke.cs` 与 `PackingConsole` 下的 `CrabVideoAnalysis.cs`、`FoamRimDetector.cs`、`CrabPileDetector.cs`、`CloseupCrabDetector.cs`、`LocalVideoReader.cs`、`StillFrameReader.cs` 一起编译为控制台程序并引用 System.Drawing，验证单蟹、白灰绳、斜拍箱沿和多蟹识别。
 
 ## 配货单与装箱
 

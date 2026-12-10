@@ -48,6 +48,7 @@
     <Compile Include="CrabVideoAnalysis.cs" />
     <Compile Include="FoamRimDetector.cs" />
     <Compile Include="CrabPileDetector.cs" />
+    <Compile Include="CloseupCrabDetector.cs" />
     <Compile Include="PackingSpeech.cs" />
     <Compile Include="MandarinSpeech.cs" />
     <Compile Include="ConsoleUi.cs" />
